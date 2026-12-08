@@ -169,6 +169,78 @@ export function repairPdfText(text: string): string {
   });
 }
 
+
+// ── 분석에서 빠진 지문 복구 ──
+// AI가 긴 자료에서 지문 하나를 통째로 빠뜨리는 경우가 있어(예: 어법 4지문 중 3지문만 출력),
+// 원문에서 ①~⑤가 한 벌씩 들어 있는 지문을 직접 찾아 두고, 분석 결과에 없는 지문은 그대로 덧붙인다.
+const normWs = (t: string) => t.replace(/\s+/g, ' ').trim();
+
+function findCircleChainPassages(text: string): string[] {
+  const lines = text.split('\n');
+  const isProse = (l: string) => {
+    const t = l.trim();
+    if (!t) return false;
+    if (/^Q\.|^\d{1,3}\.?$|^\*{1,3}\s*\w+\s*[:：]/.test(t)) return false;
+    return /[A-Za-z]{2,}/.test(t);
+  };
+  const passages: string[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    if (!lines[i].includes('①')) { i++; continue; }
+    // ⑤가 나오는 줄 찾기 (최대 40줄)
+    let end = -1;
+    for (let k = i; k < Math.min(lines.length, i + 40); k++) {
+      if (lines[k].includes('⑤')) { end = k; break; }
+    }
+    if (end < 0) { i++; continue; }
+    let start = i;
+    while (start > 0 && isProse(lines[start - 1]) && !lines[start - 1].includes('⑤')) start--;
+    while (end + 1 < lines.length && isProse(lines[end + 1]) && !lines[end + 1].includes('①')) end++;
+    passages.push(lines.slice(start, end + 1).join('\n').trim());
+    i = end + 1;
+  }
+  return passages;
+}
+
+function appendMissingChainPassages(analysis: string, chains: string[]): string {
+  if (chains.length === 0) return analysis;
+  const snippet = (p: string) => normWs(p.slice(p.indexOf('①') + 1)).slice(0, 40);
+  let out = analysis;
+  chains.forEach((p, idx) => {
+    const snip = snippet(p);
+    if (snip.length <= 10 || normWs(out).includes(snip)) return;
+    const block = `=== PASSAGE ${idx + 1}: — 어법성판단 ===
+
+QUESTION STEM: 다음 글의 밑줄 친 부분 중, 어법상 틀린 것은?
+
+PASSAGE TEXT:
+${p}
+
+CHOICES:
+① ② ③ ④ ⑤
+
+FOOTNOTES: None
+
+`;
+    // 원문 순서를 지키도록, 뒤에 오는 지문 중 분석에 들어 있는 첫 지문의 블록 앞에 끼워 넣는다
+    let insertAt = -1;
+    for (const later of chains.slice(idx + 1)) {
+      const words = snippet(later).split(' ').slice(0, 4).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+      const m = new RegExp(words.join('\\s+')).exec(out);
+      if (m) {
+        const headerIdx = out.lastIndexOf('=== PASSAGE', m.index);
+        if (headerIdx >= 0) { insertAt = headerIdx; break; }
+      }
+    }
+    if (insertAt < 0) {
+      const gp = out.search(/\n\s*\**\s*5\.\s*Grammar Points/i);
+      insertAt = gp >= 0 ? gp + 1 : out.length;
+    }
+    out = out.slice(0, insertAt) + block + out.slice(insertAt);
+  });
+  return out;
+}
+
 // 발문이 깨져서 들어오면(예: "글밑차줄A차친부차,차상음차틀린차례2것차은?") 유형별 표준 발문으로 바꾼다
 const STANDARD_STEMS: [RegExp, string][] = [
   [/어휘|낱말/, '다음 글의 밑줄 친 부분 중, 문맥상 낱말의 쓰임이 적절하지 않은 것은?'],
@@ -351,11 +423,16 @@ export async function analyzeLessonMaterial(
     }
 
     const combined = texts.join('\n\n--- 다음 파일 ---\n\n');
-    return groqChat(
-      [{ role: 'user', content: `${ANALYSIS_PROMPT}\n\n--- PDF 추출 텍스트 ---\n${combined}` }],
-      6000,
+    const chains = findCircleChainPassages(combined);
+    const countHint = chains.length >= 2
+      ? `\n\nIMPORTANT: The source contains ${chains.length} separate passages that each have their own ①②③④⑤ markers. You MUST output EXACTLY ${chains.length} "=== PASSAGE ===" blocks, one for each, in order. Never skip or merge any of them.`
+      : '';
+    const result = await groqChat(
+      [{ role: 'user', content: `${ANALYSIS_PROMPT}${countHint}\n\n--- PDF 추출 텍스트 ---\n${combined}` }],
+      8000,
       'You are an expert at extracting content from English lesson materials. Your most critical job is to copy ALL reading passages EXACTLY as written. Never summarize. Never ask a clarifying question or refuse — always attempt extraction with whatever is given and mark missing fields as not provided.'
     );
+    return appendMissingChainPassages(result, chains);
   }
 
   /* ── 이미지 처리 (PDF 혼합 포함) ── */
@@ -688,17 +765,21 @@ export async function generateSlides(
   const parsedPassages = parsePassagesFromAnalysis(analysis);
 
   // AI에게 커버 제목/학습목표만 요청 (토큰 절약)
+  const passageDigest = parsedPassages
+    .map((p, i) => `[${i + 1}] ${p.questionType || ''}: ${p.text.replace(/\s+/g, ' ').slice(0, 300)}`)
+    .join('\n');
   const metaText = await groqChat(
-    [{ role: 'user', content: `Based on this English lesson analysis, return ONLY this JSON:
+    [{ role: 'user', content: `아래는 오늘 수업 지문들이다. 이 지문들에 맞는 수업 표지와 학습목표를 JSON으로만 써라.
 {
-  "title": "수업 제목 (Korean, e.g. 모의고사 대비)",
-  "subtitle": "학년 · 단원 (e.g. 고2 · 모의고사 3월)",
-  "objectives": ["~을/를 이해할 수 있다.", "~을/를 설명할 수 있다.", "~을/를 파악할 수 있다.", "~을/를 적용할 수 있다."]
+  "title": "수업 제목 (한국어, 지문 유형이 드러나게. 예시를 베끼지 말 것)",
+  "subtitle": "유형 · 지문 수 (예시를 베끼지 말 것)",
+  "objectives": ["학습목표 1", "학습목표 2", "학습목표 3", "학습목표 4"]
 }
+학습목표는 이 지문들에서 실제로 다루는 문법 포인트나 내용을 구체적으로 넣어 "~할 수 있다."로 끝낸다. "~을/를" 같은 빈칸 문구는 절대 쓰지 않는다.
 
-Analysis summary (first 800 chars):
-${analysis.slice(0, 800)}` }],
-    400,
+지문:
+${passageDigest || analysis.slice(0, 1500)}` }],
+    600,
     'Return ONLY valid JSON, no markdown.',
     undefined,
     [STRUCTURED_MODEL, STRUCTURED_FALLBACK_MODEL]
@@ -720,6 +801,7 @@ ${analysis.slice(0, 800)}` }],
   slides.push(mk('feedback', { title: 'Micro Feedback', items: ['지난 시간에 배운 내용을 떠올려보세요.', '기억에 남는 단어나 표현이 있나요?', '오늘 수업에서 기대하는 것은 무엇인가요?'] }));
   slides.push(mk('assignment-feedback', { title: '과제 피드백', items: ['지난 과제에서 많이 틀린 문제 유형은 무엇이었나요?', '어려웠던 어휘나 표현을 다시 확인해봅시다.', '모범 답안과 자신의 답을 비교해보세요.'] }));
   slides.push(mk('common-qa', { title: '공통질문 풀이', items: ['이 지문에서 가장 어려운 문법 포인트는?', '주제문을 찾는 방법에 대해 질문이 있나요?', '어휘 중 뜻이 헷갈리는 단어가 있었나요?'] }));
+  if (Array.isArray(meta.objectives)) meta.objectives = meta.objectives.filter((o: any) => typeof o === 'string' && !/~을\/를|학습목표\s*\d/.test(o));
   slides.push(mk('objectives', { title: '학습 목표', items: meta.objectives?.length ? meta.objectives : ['지문을 정확히 이해할 수 있다.', '핵심 어휘를 파악할 수 있다.', '글의 논리적 흐름을 파악할 수 있다.'] }));
 
   for (const p of parsedPassages) {
@@ -1451,16 +1533,17 @@ Return ONLY valid JSON:
 {
   "answerChoice": "원래 문제의 정답 번호 (예: ④)",
   "items": [
-    { "number": "②", "question": "2번에 비교급 뒤에 동사를 물어보는 출제자의 의도는?", "answer": "than 뒤 they는 주어이고 비교 대상의 시제에 맞춘 대동사 자리 — ...  (맞음)" }
+    { "number": "<번호>", "question": "<문형에 맞춘 질문>", "answer": "<구조 규칙 설명> (맞음 또는 틀림 → 고친 형태)" }
   ]
 }
 
 RULES:
 - items는 정확히 3개. 반드시 정답(틀린) 번호를 포함하고, 나머지는 학생이 헷갈리기 쉬운 번호로 고른다. 번호 순서대로 나열.
-- question은 아래 세 문형을 차례로 하나씩 쓴다 (X에는 그 번호가 묻는 문법 대상: 비교급 뒤에 동사, 형용사, how 등):
-  1) "N번에 X를 물어보는 출제자의 의도는?"
-  2) "N번의 X를 물어보는 의도를 적어봅시다!!"
-  3) "N번에 X는 출제자가 무엇을 물어보는 걸까요?"
+- question은 아래 세 문형을 차례로 하나씩 쓴다. <번호>에는 그 항목 번호(숫자), <대상>에는 그 번호가 실제로 묻는 문법 대상을 지문에 맞게 직접 써 넣는다 (예: "분사구문의 형태", "전치사 뒤 동명사", "주어 뒤 동사 자리", "수동태"). 꺾쇠 표시와 "X" 같은 자리표시를 그대로 남기지 말고, 다른 지문의 예시 문구를 베끼지 않는다.
+  1) "<번호>번에 <대상>을/를 물어보는 출제자의 의도는?"
+  2) "<번호>번의 <대상>을/를 물어보는 의도를 적어봅시다!!"
+  3) "<번호>번에 <대상>은/는 출제자가 무엇을 물어보는 걸까요?"
+  을/를, 은/는은 앞말 받침에 맞게 하나만 쓴다.
 - answer는 한국어 1~2문장. 해석·의미로 판단하지 말고 오직 구조 규칙(품사 자리, 주어-동사 수일치, 타동사+목적어 유무, 완전/불완전 문장, 병렬 등)으로 설명하고 끝에 (맞음) 또는 (틀림 → 고친 형태)를 붙인다.`
     : `한국 고등학생 정규반 영어 수업의 독해 문제 "Step 2 Interactive Act" 슬라이드를 만든다.
 
@@ -1510,7 +1593,7 @@ RULES:
 
   if (isGrammar) {
     const items = (Array.isArray(j.items) ? j.items : []).slice(0, 3)
-      .filter((it: any) => it && typeof it.question === 'string')
+      .filter((it: any) => it && typeof it.question === 'string' && !/<|>|\bX\b/.test(it.question))
       .map((it: any, i: number) => ({ question: it.question.trim(), answer: String(it.answer ?? '').trim(), emphasis: i > 0 }));
     if (!items.length) return null;
     return {
