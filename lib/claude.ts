@@ -1513,6 +1513,14 @@ function exactIn(text: string, phrase: unknown): string {
   return text.includes(p) ? p : '';
 }
 
+// 앞말 받침에 맞는 조사 (영문·숫자로 끝나면 읽는 소리 대신 받침 없는 쪽으로)
+function josa(word: string, withBatchim: string, withoutBatchim: string): string {
+  const last = word.trim().slice(-1);
+  const code = last.charCodeAt(0) - 0xac00;
+  if (code < 0 || code > 11171) return withoutBatchim;
+  return code % 28 ? withBatchim : withoutBatchim;
+}
+
 export async function generateInteractiveAct(
   passageText: string,
   questionType: string,
@@ -1533,17 +1541,14 @@ Return ONLY valid JSON:
 {
   "answerChoice": "원래 문제의 정답 번호 (예: ④)",
   "items": [
-    { "number": "<번호>", "question": "<문형에 맞춘 질문>", "answer": "<구조 규칙 설명> (맞음 또는 틀림 → 고친 형태)" }
+    { "number": 2, "focus": "<그 번호가 묻는 문법 대상, 조사 없이 명사구로>", "answer": "<구조 규칙 설명> (맞음 또는 틀림 → 고친 형태)" }
   ]
 }
 
 RULES:
 - items는 정확히 3개. 반드시 정답(틀린) 번호를 포함하고, 나머지는 학생이 헷갈리기 쉬운 번호로 고른다. 번호 순서대로 나열.
-- question은 아래 세 문형을 차례로 하나씩 쓴다. <번호>에는 그 항목 번호(숫자), <대상>에는 그 번호가 실제로 묻는 문법 대상을 지문에 맞게 직접 써 넣는다 (예: "분사구문의 형태", "전치사 뒤 동명사", "주어 뒤 동사 자리", "수동태"). 꺾쇠 표시와 "X" 같은 자리표시를 그대로 남기지 말고, 다른 지문의 예시 문구를 베끼지 않는다.
-  1) "<번호>번에 <대상>을/를 물어보는 출제자의 의도는?"
-  2) "<번호>번의 <대상>을/를 물어보는 의도를 적어봅시다!!"
-  3) "<번호>번에 <대상>은/는 출제자가 무엇을 물어보는 걸까요?"
-  을/를, 은/는은 앞말 받침에 맞게 하나만 쓴다.
+- number는 그 항목의 번호(숫자 1~5, (A)(B)(C) 네모면 "A"/"B"/"C").
+- focus는 그 번호가 실제로 묻는 문법 대상을 지문에 맞게 쓴 짧은 명사구다 (예: "분사구문의 형태", "전치사 뒤 동명사", "주어 뒤 동사 자리", "수동태"). 조사·물음표 없이 쓰고, 다른 지문 예시를 베끼지 않는다.
 - answer는 한국어 1~2문장. 해석·의미로 판단하지 말고 오직 구조 규칙(품사 자리, 주어-동사 수일치, 타동사+목적어 유무, 완전/불완전 문장, 병렬 등)으로 설명하고 끝에 (맞음) 또는 (틀림 → 고친 형태)를 붙인다.`
     : `한국 고등학생 정규반 영어 수업의 독해 문제 "Step 2 Interactive Act" 슬라이드를 만든다.
 
@@ -1592,9 +1597,25 @@ RULES:
   const answerChoice = typeof j.answerChoice === 'string' ? j.answerChoice.trim() : '';
 
   if (isGrammar) {
-    const items = (Array.isArray(j.items) ? j.items : []).slice(0, 3)
-      .filter((it: any) => it && typeof it.question === 'string' && !/<|>|\bX\b/.test(it.question))
-      .map((it: any, i: number) => ({ question: it.question.trim(), answer: String(it.answer ?? '').trim(), emphasis: i > 0 }));
+    // 질문 문장은 코드가 조합한다 (모델이 쓰면 "형태는/은", 예시 베끼기 같은 오류가 잦음)
+    const circleToNum: Record<string, string> = { '①': '1', '②': '2', '③': '3', '④': '4', '⑤': '5' };
+    const numOf = (n: unknown) => {
+      const t = String(n ?? '').trim().replace(/[()번\s]/g, '');
+      return circleToNum[t] ?? t;
+    };
+    const raw = (Array.isArray(j.items) ? j.items : [])
+      .filter((it: any) => it && typeof it.focus === 'string' && it.focus.trim() && numOf(it.number) && !/[<>]|\bX\b/.test(it.focus))
+      .slice(0, 3);
+    raw.sort((a: any, b: any) => numOf(a.number).localeCompare(numOf(b.number)));
+    const templates = [
+      (n: string, f: string) => `${n}번에 ${f}${josa(f, '을', '를')} 물어보는 출제자의 의도는?`,
+      (n: string, f: string) => `${n}번의 ${f}${josa(f, '을', '를')} 물어보는 의도를 적어봅시다!!`,
+      (n: string, f: string) => `${n}번에 ${f}${josa(f, '은', '는')} 출제자가 무엇을 물어보는 걸까요?`,
+    ];
+    const items = raw.map((it: any, i: number) => {
+      const focus = it.focus.trim().replace(/[?？.]+$/, '').replace(/(을|를|은|는)\/(을|를|은|는)$/, '');
+      return { question: templates[i](numOf(it.number), focus), answer: String(it.answer ?? '').trim(), emphasis: i > 0 };
+    });
     if (!items.length) return null;
     return {
       act: mk('interactive-act', { title: 'Step 2 Interactive Act', interactiveKind: 'grammar', interactiveQuestions: items }),
