@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { generateSlides, generateVocabAndOXSlides, generateGrammarSlides, generateGrammarChainSlide, generateReadingActivitySlide, generateLineEnglishSlides } from '@/lib/claude';
+import { generateSlides, generateVocabAndOXSlides, generateGrammarSlides, generateGrammarChainSlide, generateReadingActivitySlide, generateLineEnglishSlides, generateInteractiveAct } from '@/lib/claude';
 import type { SlideItem } from '@/lib/types';
 
 const isGrammarJudgePassage = (questionType: string | undefined) => /어법성|어법 판단|어법상/i.test(questionType || '');
@@ -85,34 +85,28 @@ export async function POST(req: Request) {
         approved: false,
       });
     } else {
-      // 정규수업용: 지문 슬라이드 사이사이에 단어/OX/어법 삽입
+      // 정규수업용: 문제 원형 그대로(발문·지문·각주·선택지 + Step 1 풀어보기)
+      //   → Step 2 Interactive Act(독해: 해석·내용·숨은 의미 / 어법: 번호별 출제 의도) → 모범답안
       allSlides = [];
       const nonPassageSlides = baseSlides.filter(s => s.type !== 'passage');
-
-      // 커버/학습목표 등 앞 슬라이드
-      const coverAndBefore = nonPassageSlides.filter(s =>
-        ['cover', 'objectives'].includes(s.type)
-      );
-      allSlides.push(...coverAndBefore);
+      allSlides.push(...nonPassageSlides.filter(s => ['cover', 'objectives'].includes(s.type)));
 
       for (let i = 0; i < passageSlides.length; i++) {
         const ps = passageSlides[i];
         const passageText = ps.data.passage?.text ?? '';
-        const passageTitle = ps.data.passage?.source ?? (ps.data.title ?? `Passage ${i + 1}`);
-
-        allSlides.push(ps);
-
-        const vocabOX = await generateVocabAndOXSlides(passageText, passageTitle, i + 1);
-        allSlides.push(...vocabOX);
-
-        if (isGrammarJudgePassage(ps.data.passage?.questionType)) {
-          const chain = await generateGrammarChainSlide(passageText, passageTitle, i + 1);
-          if (chain) allSlides.push(chain);
-        } else {
-          const grammar = await generateGrammarSlides(passageText, passageTitle, i + 1);
-          allSlides.push(...grammar);
+        const act = await generateInteractiveAct(
+          passageText,
+          ps.data.passage?.questionType ?? '',
+          Array.isArray(ps.data.choices) ? ps.data.choices : [],
+          i + 1
+        );
+        if (act && ps.data.passage) {
+          ps.data.passage = { ...ps.data.passage, ...act.marks };
         }
+        allSlides.push(ps);
+        if (act) allSlides.push(act.act, act.answer);
       }
+
     }
 
     await prisma.slide.createMany({

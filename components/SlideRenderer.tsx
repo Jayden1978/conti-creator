@@ -98,8 +98,17 @@ export default function SlideRenderer({ slide, scale = 1, contiType }: SlideRend
     return Math.max(NAESHIN_H, 260 + quoteH);
   })();
 
-  const W = (isCover || isWide) ? COVER_W : isNaeshinPassage ? NAESHIN_W : isRegularPassage ? PASSAGE_W : isGrammarChain ? PASSAGE_W : (isLineEnglish || isLineEnglishTail) ? NAESHIN_W : SLIDE_W;
-  const H = (isCover || isWide) ? COVER_H : isNaeshinPassage ? NAESHIN_H : isRegularPassage ? dynamicPassageH : isPassage ? PASSAGE_H : isGrammarChain ? dynamicChainH : isLineEnglish ? dynamicLineEnglishH : isLineEnglishTail ? dynamicLineEnglishTailH : SLIDE_H;
+  // 정규수업 Step 2 Interactive Act / 모범답안
+  const isInteractiveAct = type === 'interactive-act';
+  const isInteractiveAnswer = type === 'interactive-answer';
+  const interactiveQs: { question: string; answer: string; emphasis?: boolean }[] =
+    Array.isArray((data as any).interactiveQuestions) ? (data as any).interactiveQuestions : [];
+  const dynamicInteractiveH = isInteractiveAct
+    ? ((data as any).interactiveKind === 'reading' ? 150 : 90) + interactiveQs.length * 196
+    : 130 + interactiveQs.reduce((sum, q) => sum + 70 + Math.ceil(String(q.answer ?? '').length / 34) * 22, 0);
+
+  const W = (isInteractiveAct || isInteractiveAnswer) ? PASSAGE_W : (isCover || isWide) ? COVER_W : isNaeshinPassage ? NAESHIN_W : isRegularPassage ? PASSAGE_W : isGrammarChain ? PASSAGE_W : (isLineEnglish || isLineEnglishTail) ? NAESHIN_W : SLIDE_W;
+  const H = (isInteractiveAct || isInteractiveAnswer) ? dynamicInteractiveH : (isCover || isWide) ? COVER_H : isNaeshinPassage ? NAESHIN_H : isRegularPassage ? dynamicPassageH : isPassage ? PASSAGE_H : isGrammarChain ? dynamicChainH : isLineEnglish ? dynamicLineEnglishH : isLineEnglishTail ? dynamicLineEnglishTailH : SLIDE_H;
 
   const baseStyle: React.CSSProperties = {
     width: W,
@@ -455,6 +464,67 @@ export default function SlideRenderer({ slide, scale = 1, contiType }: SlideRend
       );
     };
 
+    // 정규수업용: 점선 밑줄(해석할 부분)·노란 밑줄(추론할 문장)·원문 밑줄 + 어휘 뜻 라벨
+    // html2canvas가 text-decoration 점선을 못 그려서 단어별 border-bottom으로 그린다.
+    const stem: string = str(data.passage?.stem ?? '');
+    const footnotes: string[] = Array.isArray(data.passage?.footnotes) ? data.passage!.footnotes!.map(str).filter(Boolean) : [];
+    const glosses = Array.isArray(data.passage?.glosses) ? data.passage!.glosses! : [];
+    const renderMarkedText = (text: string) => {
+      const markDefs: { phrase: string; border: string }[] = [
+        { phrase: str(data.passage?.dashedText ?? ''), border: '2px dashed #d4d4d8' },
+        { phrase: str(data.passage?.highlightText ?? ''), border: '2.5px solid #FDE047' },
+        { phrase: underlinedText, border: '2px solid #facc15' },
+      ];
+      const ranges: { start: number; end: number; border: string }[] = [];
+      for (const m of markDefs) {
+        if (!m.phrase) continue;
+        const start = text.indexOf(m.phrase);
+        if (start < 0) continue;
+        const end = start + m.phrase.length;
+        if (ranges.some(r => start < r.end && end > r.start)) continue;
+        ranges.push({ start, end, border: m.border });
+      }
+      ranges.sort((a, b) => a.start - b.start);
+      const segments: { text: string; border?: string }[] = [];
+      let pos = 0;
+      for (const r of ranges) {
+        if (r.start > pos) segments.push({ text: text.slice(pos, r.start) });
+        segments.push({ text: text.slice(r.start, r.end), border: r.border });
+        pos = r.end;
+      }
+      if (pos < text.length) segments.push({ text: text.slice(pos) });
+
+      const glossMap = new Map(glosses.map(g => [str(g.word).toLowerCase(), str(g.meaning)]));
+      const usedGloss = new Set<string>();
+      const nodes: React.ReactNode[] = [];
+      segments.forEach((seg, si) => {
+        seg.text.split(/(\s+)/).forEach((tok, ti) => {
+          if (!tok) return;
+          const key = `${si}-${ti}`;
+          const lineStyle: React.CSSProperties = seg.border ? { borderBottom: seg.border, paddingBottom: 1 } : {};
+          if (/^\s+$/.test(tok)) { nodes.push(<span key={key} style={lineStyle}>{tok}</span>); return; }
+          const bare = tok.replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, '').toLowerCase();
+          const meaning = bare && !usedGloss.has(bare) ? glossMap.get(bare) : undefined;
+          if (meaning) {
+            usedGloss.add(bare);
+            nodes.push(
+              <span key={key} style={{ position: 'relative', ...lineStyle }}>
+                <span style={{
+                  position: 'absolute', left: '50%', bottom: '100%', transform: 'translateX(-50%)',
+                  marginBottom: 1, fontSize: 10.5, lineHeight: 1, color: '#FBBF24', fontWeight: 700,
+                  whiteSpace: 'nowrap', fontFamily: '"Noto Sans KR", sans-serif',
+                }}>{meaning}</span>
+                {tok}
+              </span>
+            );
+          } else {
+            nodes.push(<span key={key} style={lineStyle}>{tok}</span>);
+          }
+        });
+      });
+      return <>{nodes}</>;
+    };
+
     // 어법성판단: ① 뒤에 오는 단어/구를 밑줄로 강조
     // 패턴: "... ① 단어(들) ..." → 번호 뒤 단어/구에 노란 밑줄
     const renderGrammarJudgeText = (text: string) => {
@@ -625,7 +695,11 @@ export default function SlideRenderer({ slide, scale = 1, contiType }: SlideRend
         <div style={{ padding: isNaeshin ? '20px 32px' : '28px 44px', ...(isNaeshin ? { height: '100%' } : {}), display: 'flex', flexDirection: 'column', boxSizing: 'border-box', gap: isNaeshin ? 8 : 12 }}>
 
           {/* 헤더 */}
-          {isRegularPassage ? (
+          {isRegularPassage && stem ? (
+            <div style={{ flexShrink: 0 }}>
+              <h2 style={{ fontSize: 16, fontWeight: 700, color: '#f4f4f5', lineHeight: 1.5 }}>{stem}</h2>
+            </div>
+          ) : isRegularPassage ? (
             <div style={{ flexShrink: 0, textAlign: 'center' }}>
               <h2 style={{ fontSize: 20, fontWeight: 800, color: '#F97316', lineHeight: 1.4, letterSpacing: 0.3, fontFamily: 'Georgia, "Times New Roman", serif' }}>
                 [ {str(data.title) || 'Reading Passage'}{data.passage?.source ? ` (${str(data.passage.source)})` : ''} ]
@@ -676,32 +750,32 @@ export default function SlideRenderer({ slide, scale = 1, contiType }: SlideRend
                 border: isNaeshin ? '1px solid #333' : isInlineCircle ? '1.5px solid rgba(249,115,22,0.35)' : '1px solid #333',
                 boxSizing: 'border-box',
               }}>
-                {!isNaeshin && isGrammarJudge && (
+                {!isNaeshin && !stem && isGrammarJudge && (
                   <div style={{ fontSize: 11, color: '#888', marginBottom: 10, fontStyle: 'italic' }}>
                     ※ 밑줄 친 부분 중, 어법상 <span style={{ color: '#F97316', fontWeight: 600 }}>틀린</span> 것은?
                   </div>
                 )}
-                {!isNaeshin && isVocabJudge && (
+                {!isNaeshin && !stem && isVocabJudge && (
                   <div style={{ fontSize: 11, color: '#888', marginBottom: 10, fontStyle: 'italic' }}>
                     ※ 밑줄 친 낱말 중, 문맥상 낱말의 쓰임이 <span style={{ color: '#F97316', fontWeight: 600 }}>적절하지 않은</span> 것은?
                   </div>
                 )}
-                {!isNaeshin && isSentenceInsert && underlinedText && (
+                {!isNaeshin && !stem && isSentenceInsert && underlinedText && (
                   <div style={{ fontSize: 12, color: '#FBBF24', marginBottom: 10, padding: '6px 10px', background: 'rgba(251,191,36,0.1)', borderRadius: 6, border: '1px solid rgba(251,191,36,0.3)' }}>
                     💬 주어진 문장: <span style={{ fontStyle: 'italic', color: '#fff' }}>{underlinedText}</span>
                   </div>
                 )}
-                {!isNaeshin && isSummary && (
+                {!isNaeshin && !stem && isSummary && (
                   <div style={{ fontSize: 11, color: '#888', marginBottom: 10, fontStyle: 'italic' }}>
                     ※ 빈칸 <span style={{ color: '#F97316', fontWeight: 600 }}>(A)</span>, <span style={{ color: '#F97316', fontWeight: 600 }}>(B)</span>에 들어갈 말을 고르세요
                   </div>
                 )}
-                {!isNaeshin && isHinted && underlinedText && (
+                {!isNaeshin && !stem && isHinted && underlinedText && (
                   <div style={{ fontSize: 11, color: '#888', marginBottom: 10, fontStyle: 'italic' }}>
                     ※ 밑줄 친 <span style={{ color: '#facc15', fontWeight: 600 }}>"{underlinedText}"</span>의 의미로 가장 적절한 것은?
                   </div>
                 )}
-                {!isNaeshin && !isInlineCircle && !isSentenceInsert && !isSummary && !isHinted && underlinedText && (
+                {!isNaeshin && !stem && !isInlineCircle && !isSentenceInsert && !isSummary && !isHinted && underlinedText && (
                   <div style={{ fontSize: 11, color: '#888', marginBottom: 10, fontStyle: 'italic' }}>
                     ※ <span style={{ color: '#facc15', fontWeight: 600 }}>밑줄 친</span> 부분에 유의하세요
                   </div>
@@ -709,7 +783,7 @@ export default function SlideRenderer({ slide, scale = 1, contiType }: SlideRend
                 <div style={{
                   fontSize: isNaeshin ? naeshinFontSize : 14,
                   color: '#e0e0e0',
-                  lineHeight: isNaeshin ? naeshinLineHeight : 2.0,
+                  lineHeight: isNaeshin ? naeshinLineHeight : glosses.length ? 2.7 : 2.0,
                   whiteSpace: isNaeshin ? 'pre-wrap' : 'normal',
                   textAlign: 'justify',
                   wordBreak: 'break-word',
@@ -717,18 +791,32 @@ export default function SlideRenderer({ slide, scale = 1, contiType }: SlideRend
                 }}>
                   {isInlineCircle
                     ? renderGrammarJudgeText(cleanedPassageText)
-                    : underlinedText
-                      ? renderWithUnderline(passageText, underlinedText)
-                      : passageText}
+                    : isRegularPassage
+                      ? renderMarkedText(passageText)
+                      : underlinedText
+                        ? renderWithUnderline(passageText, underlinedText)
+                        : passageText}
                 </div>
+                {isRegularPassage && footnotes.length > 0 && (
+                  <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    {footnotes.map((f, i) => (
+                      <div key={i} style={{ fontSize: 12.5, color: '#d4d4d8', lineHeight: 1.6, ...passageFont }}>{f}</div>
+                    ))}
+                  </div>
+                )}
                 {isNaeshin && data.passage?.source && (
                   <p style={{ fontSize: 11, color: '#555', marginTop: 10, textAlign: 'right' }}>— {str(data.passage.source)}</p>
                 )}
               </div>
-              {/* 보기: 내신대비 모드에서는 숨김 */}
-              {!isNaeshin && choicesBlock}
-              {/* 어법성판단: 번호별 어법 포인트 써보기 란 */}
-              {!isNaeshin && isGrammarJudge && !isAbcColumnFormat && (
+              {/* 보기: 내신대비 모드에서는 숨김. 정규수업 어법성판단은 지문 속 ①~⑤가 곧 선택지라 따로 안 그림 */}
+              {!isNaeshin && !(isRegularPassage && isInlineCircle) && choicesBlock}
+              {isRegularPassage && (
+                <div style={{ marginTop: 8, fontSize: 19, fontWeight: 700, color: '#FBBF24', display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span>📌</span><span>Step 1 풀어보기 [제한시간 : 2분]</span>
+                </div>
+              )}
+              {/* 어법성판단: 번호별 어법 포인트 써보기 란 (정규수업은 Step 2 슬라이드로 대체) */}
+              {!isNaeshin && !isRegularPassage && isGrammarJudge && !isAbcColumnFormat && (
                 <div style={{ flexShrink: 0, padding: '14px 18px', background: '#1e1e1e', borderRadius: 10, border: '1px solid #2a2a2a' }}>
                   <p style={{ fontSize: 12, color: '#999', marginBottom: 10 }}>각 번호에 대해 무엇을 물어보는 어법 포인트인지 써보세요</p>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -749,6 +837,83 @@ export default function SlideRenderer({ slide, scale = 1, contiType }: SlideRend
             </div>
           )}
 
+        </div>
+      </div>
+    );
+  }
+
+  /* ── 정규수업 Step 2 Interactive Act: 질문 + 빈 답 상자(좌우 번갈아) ── */
+  if (type === 'interactive-act') {
+    const isReading = (data as any).interactiveKind === 'reading';
+    const box: React.CSSProperties = {
+      width: 250, height: 150, flexShrink: 0, boxSizing: 'border-box',
+      border: '5px solid #FDF07A', borderRadius: 3,
+    };
+    const Arrow = ({ toRight }: { toRight: boolean }) => (
+      <div style={{ position: 'relative', height: 14, marginTop: 6 }}>
+        <div style={{ position: 'absolute', left: 0, right: 0, top: 6, borderTop: '2px dashed #e5e7eb' }} />
+        <div style={{
+          position: 'absolute', top: 0, [toRight ? 'right' : 'left']: -2, width: 12, height: 12,
+          borderTop: '2px dashed #e5e7eb', [toRight ? 'borderRight' : 'borderLeft']: '2px dashed #e5e7eb',
+          transform: toRight ? 'rotate(45deg)' : 'rotate(-45deg)',
+        }} />
+      </div>
+    );
+    return (
+      <div style={{ ...baseStyle, background: 'transparent' }}>
+        <div style={{ padding: '24px 24px', boxSizing: 'border-box', height: '100%', display: 'flex', flexDirection: 'column' }}>
+          {isReading && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 26 }}>
+              <span style={{ fontSize: 28 }}>📢</span>
+              <div style={{ width: 4, height: 30, background: '#F43F5E', borderRadius: 2 }} />
+              <h2 style={{ fontSize: 24, fontWeight: 700, color: '#f4f4f5' }}>본문 이해 활동</h2>
+            </div>
+          )}
+          <div style={{ fontSize: 21, fontWeight: 700, color: '#FBBF24', display: 'flex', alignItems: 'center', gap: 8, marginBottom: 24 }}>
+            <span>📌</span><span>Step 2 Interactive Act [제한시간 : 2분]</span>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 46 }}>
+            {interactiveQs.map((q, i) => {
+              const boxRight = i % 2 === 0;
+              const color = !isReading && q.emphasis ? '#F87171' : '#e4e4e7';
+              const textCol = (
+                <div style={{ flex: 1, alignSelf: 'center', padding: boxRight ? '0 10px 0 0' : '0 0 0 10px' }}>
+                  <div style={{ fontSize: 15, lineHeight: 1.55, color, fontWeight: 500 }}>{str(q.question)}</div>
+                  {!isReading && <Arrow toRight={boxRight} />}
+                </div>
+              );
+              return (
+                <div key={i} style={{ display: 'flex', alignItems: 'stretch', gap: 6 }}>
+                  {boxRight ? <>{textCol}<div style={box} /></> : <><div style={box} />{textCol}</>}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  /* ── 정규수업 Step 2 모범답안 (교사용) ── */
+  if (type === 'interactive-answer') {
+    const correct = str((data as any).correctChoice ?? '');
+    return (
+      <div style={{ ...baseStyle, background: 'transparent' }}>
+        <div style={{ height: 5, background: '#F97316' }} />
+        <div style={{ padding: '22px 28px', boxSizing: 'border-box' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18 }}>
+            <h2 style={{ fontSize: 19, fontWeight: 700, color: '#fff' }}>{str(data.title) || 'Step 2 모범답안'}</h2>
+            {correct && <span style={{ fontSize: 13, fontWeight: 700, color: '#4ADE80', border: '1.5px solid #4ADE80', borderRadius: 14, padding: '3px 12px' }}>문제 정답 {correct}</span>}
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            {interactiveQs.map((q, i) => (
+              <div key={i} style={{ padding: '12px 16px', background: '#1e1e1e', borderRadius: 10, border: '1px solid #2f2f2f' }}>
+                <div style={{ fontSize: 13.5, color: '#FBBF24', fontWeight: 700, marginBottom: 6 }}>Q{i + 1}. {str(q.question)}</div>
+                <div style={{ fontSize: 14, color: '#e4e4e7', lineHeight: 1.6 }}>{str(q.answer)}</div>
+              </div>
+            ))}
+          </div>
+          <p style={{ fontSize: 11, color: '#777', marginTop: 14 }}>※ AI가 만든 답안이라 수업 전에 확인해 주세요.</p>
         </div>
       </div>
     );

@@ -14,7 +14,23 @@ export interface SlideData {
   items?: string[];
   columns?: { title: string; content: string }[];
   vocabulary?: { word: string; meaning: string; example?: string }[];
-  passage?: { text: string; source?: string; questionNumber?: number; questionType?: string; underlinedText?: string };
+  passage?: {
+    text: string; source?: string; questionNumber?: number; questionType?: string; underlinedText?: string;
+    /** 발문 원문 (정규수업용) */
+    stem?: string;
+    /** 지문 아래 각주 원문 (예: "*verbatim: 글자 그대로") */
+    footnotes?: string[];
+    /** 정규수업용 Step 2에서 해석시킬 부분 — 지문에 점선 밑줄 */
+    dashedText?: string;
+    /** 정규수업용 Step 2에서 의미를 추론시킬 문장 — 지문에 노란 밑줄 */
+    highlightText?: string;
+    /** 지문 위에 달아 줄 어휘 뜻 (정규수업용) */
+    glosses?: { word: string; meaning: string }[];
+  };
+  /** 정규수업용 Step 2 Interactive Act 질문·모범답안 */
+  interactiveQuestions?: { question: string; answer: string; emphasis?: boolean }[];
+  interactiveKind?: 'reading' | 'grammar';
+  correctChoice?: string;
   choices?: string[];
   questions?: { number: number; question: string; options?: string[]; answer?: string }[];
   oxQuestions?: { number: number; statement: string; answer: 'O' | 'X'; explanation?: string }[];
@@ -47,7 +63,7 @@ export interface SlideItem {
   id: string;
   projectId: string;
   order: number;
-  type: 'cover' | 'feedback' | 'assignment-feedback' | 'common-qa' | 'objectives' | 'vocabulary' | 'passage' | 'grammar' | 'exercise' | 'ox-quiz' | 'ox-answer' | 'grammar-quiz' | 'grammar-answer' | 'grammar-chain' | 'summary' | 'micro-feedback' | 'reading-activity' | 'reading-answer' | 'line-english' | 'line-english-tail' | 'custom';
+  type: 'cover' | 'feedback' | 'assignment-feedback' | 'common-qa' | 'objectives' | 'vocabulary' | 'passage' | 'grammar' | 'exercise' | 'ox-quiz' | 'ox-answer' | 'grammar-quiz' | 'grammar-answer' | 'grammar-chain' | 'summary' | 'micro-feedback' | 'reading-activity' | 'reading-answer' | 'line-english' | 'line-english-tail' | 'interactive-act' | 'interactive-answer' | 'custom';
   layout: 'title-only' | 'title-content' | 'two-column' | 'list' | 'card-grid' | 'passage' | 'exercise';
   data: SlideData;
   approved: boolean;

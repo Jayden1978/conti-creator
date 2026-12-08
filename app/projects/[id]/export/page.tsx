@@ -47,6 +47,8 @@ export default function ExportPage({ params }: { params: Promise<{ id: string }>
     'reading-answer': '독해질문정답',
     'line-english': '문장별지문',
     'line-english-tail': '꼬리질문',
+    'interactive-act': 'Step2활동',
+    'interactive-answer': 'Step2모범답안',
     'custom': '슬라이드',
   };
 

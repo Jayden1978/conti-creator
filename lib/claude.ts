@@ -219,6 +219,8 @@ Please extract and provide:
 4. For EACH passage:
    === PASSAGE [N]: [question number] — [question type] ===
 
+   QUESTION STEM: [the Korean question sentence EXACTLY as printed, including point marks like [3점], e.g. "다음 빈칸에 들어갈 말로 가장 적절한 것은?"]
+
    PASSAGE TEXT (copy EXACTLY, do NOT change anything):
    [For 어법성판단: copy every character including the ①②③④⑤ markers exactly where they appear in the text]
    [For 빈칸추론: keep ____ exactly]
@@ -230,6 +232,8 @@ Please extract and provide:
    [For 문장삽입: copy the GIVEN SENTENCE as a special note, then choices are "① ② ③ ④ ⑤"]
    [For 요약문완성: copy all 5 word-pair choices verbatim, e.g. "① (A)certain — (B)eliminate"]
    [For others: copy all 5 choices ①②③④⑤ verbatim]
+
+   FOOTNOTES: [glossary notes printed under the passage EXACTLY as written, one per line, e.g. "*verbatim: 글자 그대로" — write "None" if there are none. Do NOT put them inside PASSAGE TEXT.]
 
    UNDERLINED TEXT: [exact phrase underlined in the original — required for 함의 type]
    GIVEN SENTENCE: [for 문장삽입 only — copy the sentence that needs to be inserted]
@@ -526,6 +530,8 @@ function parsePassagesFromAnalysis(analysis: string): Array<{
   choices: string[];
   underlinedText: string;
   givenSentence: string;
+  stem?: string;
+  footnotes?: string[];
 }> {
   const passages: ReturnType<typeof parsePassagesFromAnalysis> = [];
 
@@ -570,7 +576,7 @@ function parsePassagesFromAnalysis(analysis: string): Array<{
 
     // PASSAGE TEXT 섹션 추출 — 라벨 뒤 콜론 유무와 무관하게, 라벨 직후부터 다음 섹션 전까지 캡처
     // (콜론을 찾아 헤매는 방식은 콜론이 없으면 블록 뒤쪽 엉뚱한 콜론까지 건너뛰어버림)
-    const textMatch = block.match(/PASSAGE TEXT\**\s*:?\s*([\s\S]*?)(?=\n\s*\*{0,2}(?:CHOICES|UNDERLINED TEXT|GIVEN SENTENCE)\b|={3,}|#{2,}|$)/i);
+    const textMatch = block.match(/PASSAGE TEXT\**\s*:?\s*([\s\S]*?)(?=\n\s*\*{0,2}(?:CHOICES|FOOTNOTES|UNDERLINED TEXT|GIVEN SENTENCE)\b|={3,}|#{2,}|$)/i);
     let rawText = textMatch ? textMatch[1].trim() : '';
 
     // 라벨 없이 헤더 줄 바로 다음에 본문이 이어지는 경우 폴백 (모델이 "PASSAGE TEXT:" 라벨을 생략할 때)
@@ -582,7 +588,7 @@ function parsePassagesFromAnalysis(analysis: string): Array<{
     rawText = rawText.replace(/^```[a-zA-Z]*\n?/, '').replace(/\n?```\s*$/, '').trim();
 
     // CHOICES 섹션 추출
-    const choicesMatch = block.match(/CHOICES\**\s*:?\s*([\s\S]*?)(?=\n\s*\*{0,2}(?:UNDERLINED TEXT|GIVEN SENTENCE)\b|={3,}|#{2,}|$)/i);
+    const choicesMatch = block.match(/CHOICES\**\s*:?\s*([\s\S]*?)(?=\n\s*\*{0,2}(?:FOOTNOTES|UNDERLINED TEXT|GIVEN SENTENCE)\b|={3,}|#{2,}|$)/i);
     const choicesRaw = choicesMatch ? cleanPlaceholder(choicesMatch[1]) : '';
     const choices = splitChoices(choicesRaw);
 
@@ -594,8 +600,25 @@ function parsePassagesFromAnalysis(analysis: string): Array<{
     const givenMatch = block.match(/GIVEN SENTENCE\**\s*[:\-–—]?\s*([^\n]*)/i);
     const givenSentence = givenMatch ? cleanPlaceholder(givenMatch[1].replace(/^\[|\]$/g, '')) : '';
 
+    // 발문(QUESTION STEM) — 정규수업용 지문 슬라이드에 원문 그대로 표시
+    const stemMatch = block.match(/QUESTION STEM\**\s*[:\-–—]?\s*([^\n]*)/i);
+    const stem = stemMatch ? cleanPlaceholder(stemMatch[1].replace(/^\[|\]$/g, '').replace(/^"|"$/g, '')) : '';
+
+    // 각주(FOOTNOTES) — "*verbatim: 글자 그대로" 같은 지문 아래 주석
+    const footMatch = block.match(/FOOTNOTES\**\s*:?\s*([\s\S]*?)(?=\n\s*\*{0,2}(?:UNDERLINED TEXT|GIVEN SENTENCE|CHOICES)\b|={3,}|#{2,}|$)/i);
+    const footnotes = footMatch
+      ? footMatch[1].split('\n').map(l => cleanPlaceholder(l.replace(/^[-•]\s*/, ''))).filter(Boolean)
+      : [];
+
+    // 모델이 각주를 지문 본문 끝에 붙여 넣은 경우 분리
+    const textLines = rawText.split('\n');
+    while (textLines.length > 1 && /^\s*\*{1,3}\s*[A-Za-z][\w\s'-]*\s*[:：]/.test(textLines[textLines.length - 1])) {
+      footnotes.unshift(textLines.pop()!.trim());
+    }
+    rawText = textLines.join('\n').trim();
+
     if (rawText) {
-      passages.push({ questionNumber: qNum, questionType: qType, text: rawText, choices, underlinedText, givenSentence });
+      passages.push({ questionNumber: qNum, questionType: qType, text: rawText, choices, underlinedText, givenSentence, stem, footnotes });
     }
   }
   return passages;
@@ -656,7 +679,7 @@ ${analysis.slice(0, 800)}` }],
     const underlined = p.givenSentence || p.underlinedText;
     slides.push(mk('passage', {
       title: `${qLabel}${typeLabel}`,
-      passage: { text: p.text, questionNumber: p.questionNumber, questionType: p.questionType, underlinedText: underlined },
+      passage: { text: p.text, questionNumber: p.questionNumber, questionType: p.questionType, underlinedText: underlined, stem: p.stem || undefined, footnotes: p.footnotes?.length ? p.footnotes : undefined },
       choices: p.choices,
     }));
   }
@@ -1333,5 +1356,137 @@ RULES:
     layout: 'title-content',
     data: { title: `${passageTitle} — 꼬리질문 활동${suffix}`, chainQuestions },
     approved: false,
+  };
+}
+
+// ── 정규수업용 Step 2 Interactive Act ──
+// 정규반 지문은 문제 원형 그대로(발문·지문·각주·선택지) 보여 주고 "Step 1 풀어보기"를 한 뒤,
+// "Step 2 Interactive Act"에서 독해는 해석·내용·숨은 의미 추론, 어법은 번호별 출제 의도를 묻는다.
+export const isGrammarQuestionType = (questionType: string | undefined) =>
+  /어법/.test(questionType || '') && !/어휘/.test(questionType || '');
+
+function parseJsonLoose(text: string): any | null {
+  let jsonStr = text;
+  const cb = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+  if (cb) jsonStr = cb[1];
+  else { const m = text.match(/\{[\s\S]*\}/); if (m) jsonStr = m[0]; }
+  try { return JSON.parse(jsonStr); } catch { return null; }
+}
+
+// 지문에 실제로 들어 있는 구절만 표시에 쓴다 (모델이 살짝 바꿔 쓴 경우 버림)
+function exactIn(text: string, phrase: unknown): string {
+  if (typeof phrase !== 'string') return '';
+  const p = phrase.trim().replace(/^["'“”]+|["'“”]+$/g, '').trim();
+  if (p.length < 3) return '';
+  return text.includes(p) ? p : '';
+}
+
+export async function generateInteractiveAct(
+  passageText: string,
+  questionType: string,
+  choices: string[],
+  passageIndex: number
+): Promise<{ act: SlideItem; answer: SlideItem; marks: { dashedText?: string; highlightText?: string; glosses?: { word: string; meaning: string }[] } } | null> {
+  const isGrammar = isGrammarQuestionType(questionType);
+  const choiceText = choices.length ? `\nCHOICES:\n${choices.join('\n')}` : '';
+
+  const prompt = isGrammar
+    ? `한국 고등학생 정규반 영어 수업의 어법 문제 "Step 2 Interactive Act" 슬라이드를 만든다.
+
+QUESTION TYPE: ${questionType}
+PASSAGE (밑줄 번호 ①~⑤ 또는 (A)(B)(C) 네모 포함):
+${passageText}${choiceText}
+
+Return ONLY valid JSON:
+{
+  "answerChoice": "원래 문제의 정답 번호 (예: ④)",
+  "items": [
+    { "number": "②", "question": "2번에 비교급 뒤에 동사를 물어보는 출제자의 의도는?", "answer": "than 뒤 they는 주어이고 비교 대상의 시제에 맞춘 대동사 자리 — ...  (맞음)" }
+  ]
+}
+
+RULES:
+- items는 정확히 3개. 반드시 정답(틀린) 번호를 포함하고, 나머지는 학생이 헷갈리기 쉬운 번호로 고른다. 번호 순서대로 나열.
+- question은 아래 세 문형을 차례로 하나씩 쓴다 (X에는 그 번호가 묻는 문법 대상: 비교급 뒤에 동사, 형용사, how 등):
+  1) "N번에 X를 물어보는 출제자의 의도는?"
+  2) "N번의 X를 물어보는 의도를 적어봅시다!!"
+  3) "N번에 X는 출제자가 무엇을 물어보는 걸까요?"
+- answer는 한국어 1~2문장. 해석·의미로 판단하지 말고 오직 구조 규칙(품사 자리, 주어-동사 수일치, 타동사+목적어 유무, 완전/불완전 문장, 병렬 등)으로 설명하고 끝에 (맞음) 또는 (틀림 → 고친 형태)를 붙인다.`
+    : `한국 고등학생 정규반 영어 수업의 독해 문제 "Step 2 Interactive Act" 슬라이드를 만든다.
+
+QUESTION TYPE: ${questionType}
+PASSAGE:
+${passageText}${choiceText}
+
+Return ONLY valid JSON:
+{
+  "answerChoice": "원래 문제의 정답 번호 (예: ③)",
+  "glosses": [ { "word": "anthropologists", "meaning": "인류학자" } ],
+  "dashedText": "지문에서 그대로 복사한 구절",
+  "dashedTranslation": "그 구절의 자연스러운 한국어 해석",
+  "contentQuestion": "한국어 내용 질문",
+  "contentAnswer": "본문 근거로 한 한국어 답",
+  "highlightText": "지문에서 그대로 복사한 문장",
+  "inferenceAnswer": "그 문장이 의도하는 숨은 의미 (한국어)"
+}
+
+RULES:
+- glosses: 고1~2 학생이 모를 만한 핵심 어휘 6~8개. word는 지문에 쓰인 형태 그대로(한 단어), meaning은 2~6자 한국어 뜻. 쉬운 기본 단어 금지.
+- dashedText: 정답의 근거가 되는 핵심 구절(8~25단어). 지문 글자 그대로 복사(대소문자·문장부호 포함).
+- contentQuestion: 답이 본문에 직접 쓰여 있는 질문. 화자가 불분명한 내용을 특정 인물 말로 묻지 않는다.
+- highlightText: dashedText보다 뒤에 나오는 한 문장으로, 빈칸·주제와 연결되는 예시나 근거 문장. 지문 글자 그대로 복사. dashedText와 겹치지 않는다.
+- 모든 설명은 한국어.`;
+
+  let text = '';
+  try {
+    text = await groqChat(
+      [{ role: 'user', content: prompt }],
+      2500,
+      'You are a Korean English teacher assistant. Return ONLY valid JSON. No markdown, no extra text.',
+      undefined,
+      [STRUCTURED_MODEL, STRUCTURED_FALLBACK_MODEL]
+    );
+  } catch (e) {
+    console.error('generateInteractiveAct failed:', e);
+    return null;
+  }
+  const j = parseJsonLoose(text);
+  if (!j) return null;
+
+  const mk = (type: SlideItem['type'], data: any): SlideItem => ({
+    id: `${type}-${passageIndex}`, projectId: '', order: 0, type, layout: 'title-content', data, approved: false,
+  });
+  const answerChoice = typeof j.answerChoice === 'string' ? j.answerChoice.trim() : '';
+
+  if (isGrammar) {
+    const items = (Array.isArray(j.items) ? j.items : []).slice(0, 3)
+      .filter((it: any) => it && typeof it.question === 'string')
+      .map((it: any, i: number) => ({ question: it.question.trim(), answer: String(it.answer ?? '').trim(), emphasis: i > 0 }));
+    if (!items.length) return null;
+    return {
+      act: mk('interactive-act', { title: 'Step 2 Interactive Act', interactiveKind: 'grammar', interactiveQuestions: items }),
+      answer: mk('interactive-answer', { title: `Step 2 모범답안 — Passage ${passageIndex}`, interactiveKind: 'grammar', interactiveQuestions: items, correctChoice: answerChoice }),
+      marks: {},
+    };
+  }
+
+  const dashedText = exactIn(passageText, j.dashedText);
+  let highlightText = exactIn(passageText, j.highlightText);
+  if (highlightText && dashedText && (highlightText.includes(dashedText) || dashedText.includes(highlightText))) highlightText = '';
+  const glosses = (Array.isArray(j.glosses) ? j.glosses : [])
+    .filter((g: any) => g && typeof g.word === 'string' && typeof g.meaning === 'string' && new RegExp(`\\b${g.word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(passageText))
+    .slice(0, 8)
+    .map((g: any) => ({ word: g.word.trim(), meaning: g.meaning.trim() }));
+
+  const questions: { question: string; answer: string; emphasis?: boolean }[] = [];
+  if (dashedText) questions.push({ question: '점선으로 밑줄 친 부분을 해석해 봅시다!!', answer: String(j.dashedTranslation ?? '').trim() });
+  if (typeof j.contentQuestion === 'string' && j.contentQuestion.trim()) questions.push({ question: j.contentQuestion.trim(), answer: String(j.contentAnswer ?? '').trim() });
+  if (highlightText) questions.push({ question: '노란 밑줄 친 문장이 의도하고 있는 숨은 의미를 추론해 봅시다!!', answer: String(j.inferenceAnswer ?? '').trim() });
+  if (!questions.length) return null;
+
+  return {
+    act: mk('interactive-act', { title: '본문 이해 활동', interactiveKind: 'reading', interactiveQuestions: questions }),
+    answer: mk('interactive-answer', { title: `Step 2 모범답안 — Passage ${passageIndex}`, interactiveKind: 'reading', interactiveQuestions: questions, correctChoice: answerChoice }),
+    marks: { dashedText: dashedText || undefined, highlightText: highlightText || undefined, glosses },
   };
 }
