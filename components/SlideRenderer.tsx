@@ -535,11 +535,9 @@ export default function SlideRenderer({ slide, scale = 1, contiType }: SlideRend
       parts.forEach((part, i) => {
         if (['①','②','③','④','⑤'].includes(part)) {
           result.push(
+            // 테두리 박스 없이 번호만: 박스(inline-flex)는 PNG 저장 시 번호와 어긋나는 경우가 있어 일반 글자로 둔다
             <span key={`num-${i}`} style={{
-              display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-              color: '#F97316', fontWeight: 800, fontSize: 13,
-              width: 20, height: 20, boxSizing: 'border-box',
-              border: '1.5px solid #F97316', borderRadius: 4,
+              color: '#F97316', fontWeight: 800,
               margin: '0 2px',
             }}>{part}</span>
           );
