@@ -7,8 +7,9 @@ const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
 // 분당 토큰(TPM) 한도가 70,000으로 넉넉하지만, 가끔 자체적으로 도구 호출을 시도하며
 // 컨텍스트가 부풀어 "Request Entity Too Large(413)"를 반환하는 경우가 있어
 // 결정적 출력이 중요한 구조화 JSON 생성에는 적합하지 않다.
-const PRIMARY_MODEL = 'groq/compound';
-const FALLBACK_MODEL = 'groq/compound-mini';
+// groq/compound·compound-mini는 2026-09-21에 Groq에서 종료됨(404 model_not_found).
+const PRIMARY_MODEL = 'openai/gpt-oss-120b';
+const FALLBACK_MODEL = 'qwen/qwen3.6-27b';
 // 슬라이드별 구조화 JSON 생성(어휘/퀴즈/꼬리질문 등) 전용 — 도구 호출을 하지 않는 순수
 // reasoning 모델이라 출력이 안정적이다. TPM 한도는 8,000으로 더 적지만 프롬프트가
 // 작아서(장당 한 번 호출) 충분하다.
@@ -116,7 +117,9 @@ export async function groqChat(
         // 503: over capacity / 413: 요청이 너무 큼(agentic 모델의 자체 도구 호출로 인한 컨텍스트 팽창 등) — 다음 모델 시도
         const is503 = status === 503 || String(e).includes('over capacity');
         const is413 = status === 413;
-        if (is503 || is413) break;
+        // 404: 모델 종료·미지원 — 다음 모델로
+        const is404 = status === 404;
+        if (is503 || is413 || is404) break;
         throw e;
       }
     }
