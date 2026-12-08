@@ -553,7 +553,8 @@ export default function SlideRenderer({ slide, scale = 1, contiType }: SlideRend
             if (w) {
               let underlined = w[2];
               let trailing = '';
-              if (w[3] && !stopWords.test(w[3])) {
+              // 정규수업용은 시험지처럼 번호 바로 뒤 한 단어만 밑줄
+              if (w[3] && !stopWords.test(w[3]) && !isRegularPassage) {
                 // 두 번째 단어가 스톱워드 아니면 포함
                 underlined += ' ' + w[3];
                 trailing = w[4] ?? '';

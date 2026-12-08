@@ -141,7 +141,57 @@ async function extractPdfText(base64: string): Promise<string> {
   const pdfParse = require('pdf-parse');
   const buffer = Buffer.from(base64, 'base64');
   const data = await pdfParse(buffer);
-  return data.text || '';
+  return repairPdfText(data.text || '');
+}
+
+/**
+ * 일부 시험지 PDF는 글꼴 인코딩이 깨져 ①②③④⑤가 ! " # $ % 로 추출된다
+ * (예: "space, !connecting us … \"Despite … #convey … $having … %reflected").
+ * 단어 바로 앞에 붙은 기호가 ! → " → # → $ → % 순서로 나올 때만 원래 번호로 되돌린다.
+ * 순서가 맞지 않는 기호(진짜 따옴표 등)는 건드리지 않는다.
+ */
+export function repairPdfText(text: string): string {
+  const symbols = ['!', '"', '#', '$', '%'];
+  const circles = ['①', '②', '③', '④', '⑤'];
+  // 강한 신호가 없으면 그대로 둔다: 단어 앞에 붙은 !, #, $, % 가 모두 있어야 함
+  const glued = (sym: string) => new RegExp(`(^|[\\s(])\\${sym}(?=[A-Za-z])`, 'm').test(text);
+  if (!['!', '#', '$', '%'].every(glued)) return text;
+
+  let expect = 0;
+  return text.replace(/(^|[\s(])([!"#$%])(?=[A-Za-z])/gm, (m, pre: string, sym: string) => {
+    if (sym === symbols[expect]) {
+      const out = pre + circles[expect];
+      expect = (expect + 1) % 5;
+      return out;
+    }
+    if (sym === '!') { expect = 1; return pre + circles[0]; }
+    return m;
+  });
+}
+
+// 발문이 깨져서 들어오면(예: "글밑차줄A차친부차,차상음차틀린차례2것차은?") 유형별 표준 발문으로 바꾼다
+const STANDARD_STEMS: [RegExp, string][] = [
+  [/어휘|낱말/, '다음 글의 밑줄 친 부분 중, 문맥상 낱말의 쓰임이 적절하지 않은 것은?'],
+  [/알맞은\s*표현|네모/, '(A), (B), (C)의 각 네모 안에서 어법에 맞는 표현으로 가장 적절한 것은?'],
+  [/어법/, '다음 글의 밑줄 친 부분 중, 어법상 틀린 것은?'],
+  [/요약/, '다음 글의 내용을 한 문장으로 요약하고자 한다. 빈칸 (A), (B)에 들어갈 말로 가장 적절한 것은?'],
+  [/빈칸/, '다음 빈칸에 들어갈 말로 가장 적절한 것은?'],
+  [/순서/, '주어진 글 다음에 이어질 글의 순서로 가장 적절한 것은?'],
+  [/삽입/, '글의 흐름으로 보아, 주어진 문장이 들어가기에 가장 적절한 곳은?'],
+  [/무관|관계\s*없/, '다음 글에서 전체 흐름과 관계 없는 문장은?'],
+  [/함의/, '밑줄 친 부분이 다음 글에서 의미하는 바로 가장 적절한 것은?'],
+  [/목적/, '다음 글의 목적으로 가장 적절한 것은?'],
+  [/심경/, '다음 글에 드러난 심경으로 가장 적절한 것은?'],
+  [/주장/, '다음 글에서 필자가 주장하는 바로 가장 적절한 것은?'],
+  [/요지/, '다음 글의 요지로 가장 적절한 것은?'],
+  [/주제/, '다음 글의 주제로 가장 적절한 것은?'],
+  [/제목/, '다음 글의 제목으로 가장 적절한 것은?'],
+];
+function fixStem(stem: string, questionType: string): string {
+  const looksValid = /것은|적절|고르|쓰시오|하시오|다음\s*글|알맞은|찾아|곳은|문장은/.test(stem);
+  if (stem && looksValid) return stem;
+  const std = STANDARD_STEMS.find(([re]) => re.test(questionType));
+  return std ? std[1] : '';
 }
 
 /**
@@ -602,7 +652,7 @@ function parsePassagesFromAnalysis(analysis: string): Array<{
 
     // 발문(QUESTION STEM) — 정규수업용 지문 슬라이드에 원문 그대로 표시
     const stemMatch = block.match(/QUESTION STEM\**\s*[:\-–—]?\s*([^\n]*)/i);
-    const stem = stemMatch ? cleanPlaceholder(stemMatch[1].replace(/^\[|\]$/g, '').replace(/^"|"$/g, '')) : '';
+    const stem = fixStem(stemMatch ? cleanPlaceholder(stemMatch[1].replace(/^\[|\]$/g, '').replace(/^"|"$/g, '')) : '', qType);
 
     // 각주(FOOTNOTES) — "*verbatim: 글자 그대로" 같은 지문 아래 주석
     const footMatch = block.match(/FOOTNOTES\**\s*:?\s*([\s\S]*?)(?=\n\s*\*{0,2}(?:UNDERLINED TEXT|GIVEN SENTENCE|CHOICES)\b|={3,}|#{2,}|$)/i);
