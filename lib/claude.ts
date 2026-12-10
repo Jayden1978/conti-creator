@@ -209,9 +209,10 @@ function appendMissingChainPassages(analysis: string, chains: string[]): string 
   chains.forEach((p, idx) => {
     const snip = snippet(p);
     if (snip.length <= 10 || normWs(out).includes(snip)) return;
-    const block = `=== PASSAGE ${idx + 1}: — 어법성판단 ===
+    const irrelevant = circlesStartSentences(p);
+    const block = `=== PASSAGE ${idx + 1}: — ${irrelevant ? '무관한 문장' : '어법성판단'} ===
 
-QUESTION STEM: 다음 글의 밑줄 친 부분 중, 어법상 틀린 것은?
+QUESTION STEM: ${irrelevant ? '다음 글에서 전체 흐름과 관계 없는 문장은?' : '다음 글의 밑줄 친 부분 중, 어법상 틀린 것은?'}
 
 PASSAGE TEXT:
 ${p}
@@ -259,6 +260,41 @@ const STANDARD_STEMS: [RegExp, string][] = [
   [/주제/, '다음 글의 주제로 가장 적절한 것은?'],
   [/제목/, '다음 글의 제목으로 가장 적절한 것은?'],
 ];
+// 발문이 없는 자료(번호와 지문만 있는 PDF)는 모델이 ①~⑤만 보고 어법으로 오인하는 일이 있어,
+// 모의고사 문항 번호와 ①~⑤ 위치로 유형을 바로잡는다.
+const MOCK_EXAM_TYPES: [number, number, string][] = [
+  [18, 18, '목적'], [19, 19, '심경'], [20, 20, '주장'], [21, 21, '함의 추론'], [22, 22, '요지'],
+  [23, 23, '주제'], [24, 24, '제목'], [29, 29, '어법성판단'], [30, 30, '어휘 적절성'],
+  [31, 34, '빈칸추론'], [35, 35, '무관한 문장'], [36, 37, '순서 배열'], [38, 39, '문장 삽입'], [40, 40, '요약문'],
+];
+function circlesStartSentences(text: string): boolean {
+  const marks = [...text.matchAll(/[①②③④⑤]/g)];
+  if (marks.length < 5) return false;
+  return marks.every(m => {
+    const before = text.slice(0, m.index).trimEnd();
+    const after = text.slice(m.index! + 1).trimStart();
+    return /[.?!"”’)]$/.test(before) && /^[A-Z“"‘']/.test(after);
+  });
+}
+function inferQuestionType(qNum: number | null, qType: string, rawStem: string, text: string): string {
+  const stemGiven = /것은|적절|고르|쓰시오|하시오|다음\s*글|알맞은|찾아|곳은|문장은/.test(rawStem);
+  if (stemGiven) return qType;
+  const byNum = qNum ? MOCK_EXAM_TYPES.find(([a, b]) => qNum >= a && qNum <= b)?.[2] : undefined;
+  const hasCircles = /①[\s\S]*⑤/.test(text);
+  if (circlesStartSentences(text)) {
+    // 문장 맨 앞마다 번호가 있으면 무관한 문장(또는 번호가 38·39면 문장 삽입)이지 어법이 아니다
+    return byNum && /삽입|무관/.test(byNum) ? byNum : '무관한 문장';
+  }
+  if (byNum && (hasCircles || !/어법|어휘|무관|삽입/.test(byNum))) return byNum;
+  return qType;
+}
+
+// 빈칸이 PDF에서 밑줄 선으로 그려져 있으면 텍스트로는 "are ."처럼 빈칸이 사라진다 → ____ 로 되살린다
+function restoreBlank(text: string, qType: string): string {
+  if (!/빈칸/.test(qType) || /_{2,}/.test(text)) return text;
+  return text.replace(/([A-Za-z,])[ \t]+([.,;:?!])/, '$1 ____________$2');
+}
+
 function fixStem(stem: string, questionType: string): string {
   // 라벨 괄호를 벗기는 정리 과정에서 "[3점]"의 닫는 괄호까지 잘리는 경우 복구
   if ((stem.match(/\[/g) || []).length > (stem.match(/\]/g) || []).length) stem = stem + ']';
@@ -705,7 +741,7 @@ function parsePassagesFromAnalysis(analysis: string): Array<{
     const qNumMatch = header.match(/(\d{1,3})\s*번/) || header.match(/^\s*(?:Problem|No\.?|Q\.?)?\s*(\d{1,3})\s*[—\-–]/i);
     const qNum = qNumMatch ? parseInt(qNumMatch[1]) : null;
     const qTypeMatch = header.match(/[—\-–]\s*(.+)/);
-    const qType = qTypeMatch ? cleanPlaceholder(qTypeMatch[1].replace(/={1,}/g, '')) : '';
+    let qType = qTypeMatch ? cleanPlaceholder(qTypeMatch[1].replace(/={1,}/g, '')) : '';
 
     // PASSAGE TEXT 섹션 추출 — 라벨 뒤 콜론 유무와 무관하게, 라벨 직후부터 다음 섹션 전까지 캡처
     // (콜론을 찾아 헤매는 방식은 콜론이 없으면 블록 뒤쪽 엉뚱한 콜론까지 건너뛰어버림)
@@ -737,7 +773,10 @@ function parsePassagesFromAnalysis(analysis: string): Array<{
 
     // 발문(QUESTION STEM) — 정규수업용 지문 슬라이드에 원문 그대로 표시
     const stemMatch = block.match(/QUESTION STEM\**\s*[:\-–—]?\s*([^\n]*)/i);
-    const stem = fixStem(stemMatch ? cleanPlaceholder(stemMatch[1].replace(/^\[|\]$/g, '').replace(/^"|"$/g, '')) : '', qType);
+    const rawStem = stemMatch ? cleanPlaceholder(stemMatch[1].replace(/^\[|\]$/g, '').replace(/^"|"$/g, '')) : '';
+    qType = inferQuestionType(qNum, qType, rawStem, rawText);
+    rawText = restoreBlank(rawText, qType);
+    const stem = fixStem(rawStem, qType);
 
     // 각주(FOOTNOTES) — "*verbatim: 글자 그대로" 같은 지문 아래 주석
     const footMatch = block.match(/FOOTNOTES\**\s*:?\s*([\s\S]*?)(?=\n\s*\*{0,2}(?:UNDERLINED TEXT|GIVEN SENTENCE|CHOICES)\b|={3,}|#{2,}|$)/i);
