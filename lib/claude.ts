@@ -275,6 +275,11 @@ async function renderPdfPagesToImages(
   maxPages = 6
 ): Promise<{ base64: string; mediaType: string }[]> {
   const pdfjsLib = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  // 서버에서는 pdfjs가 워커 파일을 동적 import하는데, Vercel 파일 추적에서 빠져 배포본 렌더링이 실패한다.
+  // 워커를 정적 경로로 미리 불러와 globalThis.pdfjsWorker에 넣으면 pdfjs가 그것을 그대로 쓴다.
+  const g = globalThis as any;
+  // @ts-ignore — 워커 파일에는 타입 선언이 없다
+  if (!g.pdfjsWorker) g.pdfjsWorker = await import('pdfjs-dist/legacy/build/pdf.worker.mjs');
   const { createCanvas } = await import('@napi-rs/canvas');
 
   const data = Buffer.from(base64, 'base64');
