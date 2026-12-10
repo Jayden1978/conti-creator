@@ -2,6 +2,7 @@
 
 import { use, useEffect, useRef, useState } from 'react';
 import SlideRenderer from '@/components/SlideRenderer';
+import { COVER_LOOP_MS } from '@/components/AnimatedCover';
 import StepProgress from '@/components/StepProgress';
 import Link from 'next/link';
 import type { SlideItem } from '@/lib/types';
@@ -12,6 +13,7 @@ export default function ExportPage({ params }: { params: Promise<{ id: string }>
   const [project, setProject] = useState<{ name: string; grade: string; topic: string; contiType: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [pngLoading, setPngLoading] = useState(false);
+  const [coverT, setCoverT] = useState(0);
   const slideRefs = useRef<(HTMLDivElement | null)[]>([]);
 
   useEffect(() => {
@@ -52,6 +54,26 @@ export default function ExportPage({ params }: { params: Promise<{ id: string }>
     'custom': '슬라이드',
   };
 
+  const nextPaint = () => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+
+  // 표지 애니메이션을 한 장면씩 찍어 움직이는 GIF로 만든다 (PNG에는 움직임이 담기지 않음)
+  const captureCoverGif = async (el: HTMLElement, html2canvas: (typeof import('html2canvas'))['default']) => {
+    const { GIFEncoder, quantize, applyPalette } = await import('gifenc');
+    const FRAMES = 32;
+    const gif = GIFEncoder();
+    for (let f = 0; f < FRAMES; f++) {
+      setCoverT(f / FRAMES);
+      await nextPaint();
+      const c = await html2canvas(el, { scale: 1, useCORS: true, backgroundColor: '#212121' });
+      const { data } = c.getContext('2d')!.getImageData(0, 0, c.width, c.height);
+      const palette = quantize(data, 256);
+      gif.writeFrame(applyPalette(data, palette), c.width, c.height, { palette, delay: COVER_LOOP_MS / FRAMES });
+    }
+    gif.finish();
+    setCoverT(0);
+    return new Blob([gif.bytes() as BlobPart], { type: 'image/gif' });
+  };
+
   const handleDownloadPng = async () => {
     setPngLoading(true);
     try {
@@ -63,11 +85,15 @@ export default function ExportPage({ params }: { params: Promise<{ id: string }>
       for (let i = 0; i < slideRefs.current.length; i++) {
         const el = slideRefs.current[i];
         if (!el) continue;
+        if (slides[i]?.type === 'cover') { setCoverT(0); await nextPaint(); }
         const canvas = await html2canvas(el, { scale: 2, useCORS: true, backgroundColor: null });
         const blob = await new Promise<Blob>(resolve => canvas.toBlob(b => resolve(b!), 'image/png'));
         const label = SLIDE_TYPE_LABELS[slides[i]?.type] ?? '슬라이드';
         const num = String(i + 1).padStart(String(slideRefs.current.length).length < 2 ? 2 : String(slideRefs.current.length).length, '0');
         zip.file(`${projectName}_${num}_${label}.png`, blob);
+        if (slides[i]?.type === 'cover') {
+          zip.file(`${projectName}_${num}_${label}_움직이는표지.gif`, await captureCoverGif(el, html2canvas));
+        }
       }
 
       const content = await zip.generateAsync({ type: 'blob' });
@@ -131,7 +157,7 @@ export default function ExportPage({ params }: { params: Promise<{ id: string }>
           {slides.map((slide, i) => (
             <div key={slide.id} className="flex justify-center">
               <div ref={el => { slideRefs.current[i] = el; }}>
-                <SlideRenderer slide={slide} contiType={project?.contiType} />
+                <SlideRenderer slide={slide} contiType={project?.contiType} animT={slide.type === 'cover' && pngLoading ? coverT : undefined} />
               </div>
             </div>
           ))}

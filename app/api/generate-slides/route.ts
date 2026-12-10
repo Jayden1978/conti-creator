@@ -89,7 +89,15 @@ export async function POST(req: Request) {
       //   → Step 2 Interactive Act(독해: 해석·내용·숨은 의미 / 어법: 번호별 출제 의도) → 모범답안
       allSlides = [];
       const nonPassageSlides = baseSlides.filter(s => s.type !== 'passage');
-      allSlides.push(...nonPassageSlides.filter(s => ['cover', 'objectives'].includes(s.type)));
+      // 표지 → Micro Feedback(판서용 빈 페이지) → 학습목표
+      allSlides.push(...nonPassageSlides.filter(s => s.type === 'cover'));
+      allSlides.push({
+        id: 'micro-feedback-board', projectId: '', order: 0,
+        type: 'feedback', layout: 'title-content',
+        data: { title: 'Micro Feedback', variant: 'board' } as SlideItem['data'],
+        approved: false,
+      });
+      allSlides.push(...nonPassageSlides.filter(s => s.type === 'objectives'));
 
       for (let i = 0; i < passageSlides.length; i++) {
         const ps = passageSlides[i];

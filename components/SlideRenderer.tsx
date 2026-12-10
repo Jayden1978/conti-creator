@@ -1,10 +1,12 @@
 import type { SlideItem } from '@/lib/types';
 import BgRemovedImage from './BgRemovedImage';
+import AnimatedCover from './AnimatedCover';
 
 interface SlideRendererProps {
   slide: SlideItem;
   scale?: number;
   contiType?: string;
+  animT?: number; // 표지 애니메이션 장면(0~1). 없으면 화면에서 계속 움직인다
 }
 
 // 커버: 가로형 1080×600 / 지문: 세로형 840×1120 / 내신대비 지문: 가로형 780×700 / 나머지: 세로형 600×840
@@ -39,7 +41,7 @@ function safeItems(items: any): string[] {
   return items.map(str);
 }
 
-export default function SlideRenderer({ slide, scale = 1, contiType }: SlideRendererProps) {
+export default function SlideRenderer({ slide, scale = 1, contiType, animT }: SlideRendererProps) {
   const isNaeshin = contiType === '내신대비용';
   const { type, data } = slide;
   const isCover = type === 'cover';
@@ -121,82 +123,35 @@ export default function SlideRenderer({ slide, scale = 1, contiType }: SlideRend
     flexShrink: 0,
   };
 
-  /* ── COVER (가로형 1080×600) ── */
+  /* ── COVER (가로형 1080×600) — 애니메이션 표지, 반명·요일은 넣지 않는다 ── */
   if (type === 'cover') {
     return (
-      <div style={{ ...baseStyle, background: 'transparent' }}>
-        <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 6, background: 'linear-gradient(90deg, #F97316, #fb923c)' }} />
-        <div style={{ position: 'absolute', top: -100, right: -100, width: 400, height: 400, borderRadius: '50%', background: 'rgba(249,115,22,0.07)' }} />
-        <div style={{ position: 'absolute', bottom: -80, left: -80, width: 300, height: 300, borderRadius: '50%', background: 'rgba(249,115,22,0.04)' }} />
-        <div style={{ position: 'absolute', left: 60, top: '50%', transform: 'translateY(-50%)', width: 5, height: 160, background: '#F97316', borderRadius: 3 }} />
-
-        {/* 우측 사진 영역 — 배경 자동 제거 */}
-        <div style={{ position: 'absolute', right: 40, top: 'calc(50% - 160px)', width: 320 }}>
-          <BgRemovedImage
-            src="/cover-photo.png"
-            tolerance={40}
-            style={{ width: '100%', height: 'auto', display: 'block' }}
-          />
-        </div>
-
-        {/* 좌측 텍스트 영역 */}
-        <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center', padding: '60px 440px 60px 90px' }}>
-          <p style={{ fontSize: data.subtitleSize || 28, color: data.subtitleColor || '#FBBF24', fontWeight: 700, letterSpacing: 2, marginBottom: 14 }}>
-            {str(data.subtitle) || 'English Class'}
-          </p>
-          <h1 style={{ fontSize: data.titleSize || 44, fontWeight: 900, color: data.titleColor || '#fff', lineHeight: 1.15, marginBottom: 18 }}>
-            {str(data.title)}
-          </h1>
-          {/* 반명 / 수업요일 태그 */}
-          {((data as any).className || (data as any).classDay) && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
-              {(data as any).className && (
-                <span style={{
-                  fontSize: 13, fontWeight: 600,
-                  padding: '4px 12px', borderRadius: 20,
-                  background: 'rgba(249,115,22,0.18)',
-                  color: '#F97316',
-                  border: '1px solid rgba(249,115,22,0.4)',
-                }}>
-                  🏫 {(data as any).className}
-                </span>
-              )}
-              {(data as any).classDay && (
-                <span style={{
-                  fontSize: 13, fontWeight: 600,
-                  padding: '4px 12px', borderRadius: 20,
-                  background: 'rgba(251,191,36,0.15)',
-                  color: '#FBBF24',
-                  border: '1px solid rgba(251,191,36,0.35)',
-                }}>
-                  📅 {(data as any).classDay}
-                </span>
-              )}
-            </div>
-          )}
-          {/* 제목 하단 추가 내용 */}
-          {data.content && (
-            <p style={{ fontSize: 15, color: '#bbb', lineHeight: 1.7, marginBottom: data.items ? 12 : 0 }}>
-              {str(data.content)}
-            </p>
-          )}
-          {Array.isArray(data.items) && data.items.length > 0 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: data.content ? 0 : 4 }}>
-              {safeItems(data.items).map((item, i) => (
-                <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <div style={{ width: 5, height: 5, borderRadius: '50%', background: '#F97316', flexShrink: 0 }} />
-                  <span style={{ fontSize: 14, color: '#bbb', lineHeight: 1.5 }}>{item}</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-        <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 4, background: 'linear-gradient(90deg, #F97316, transparent)' }} />
-      </div>
+      <AnimatedCover
+        title={str(data.title)}
+        subtitle={str(data.subtitle)}
+        subtitleSize={data.subtitleSize}
+        subtitleColor={data.subtitleColor}
+        titleSize={data.titleSize}
+        titleColor={data.titleColor}
+        content={data.content ? str(data.content) : undefined}
+        items={Array.isArray(data.items) ? safeItems(data.items) : undefined}
+        baseStyle={baseStyle}
+        t={animT}
+      />
     );
   }
 
   /* ── FEEDBACK (커버와 동일한 840×600 가로형) ── */
+  if (type === 'feedback' && (data as any).variant === 'board') {
+    // 정규수업 표지 다음 Micro Feedback: 주황 제목만 두고 나머지는 판서 공간
+    return (
+      <div style={{ ...baseStyle, background: 'transparent' }}>
+        <h1 style={{ position: 'absolute', left: 58, top: 14, fontSize: 30, fontWeight: 800, color: '#FF6B35', letterSpacing: 0.3 }}>
+          {str(data.title) || 'Micro Feedback'}
+        </h1>
+      </div>
+    );
+  }
   if (type === 'feedback') {
     return (
       <div style={{ ...baseStyle, background: 'transparent' }}>
