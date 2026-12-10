@@ -1,12 +1,11 @@
 import type { SlideItem } from '@/lib/types';
 import BgRemovedImage from './BgRemovedImage';
-import AnimatedCover from './AnimatedCover';
+import FunCover from './FunCover';
 
 interface SlideRendererProps {
   slide: SlideItem;
   scale?: number;
   contiType?: string;
-  animT?: number; // 표지 애니메이션 장면(0~1). 없으면 화면에서 계속 움직인다
 }
 
 // 커버: 가로형 1080×600 / 지문: 세로형 840×1120 / 내신대비 지문: 가로형 780×700 / 나머지: 세로형 600×840
@@ -41,7 +40,7 @@ function safeItems(items: any): string[] {
   return items.map(str);
 }
 
-export default function SlideRenderer({ slide, scale = 1, contiType, animT }: SlideRendererProps) {
+export default function SlideRenderer({ slide, scale = 1, contiType }: SlideRendererProps) {
   const isNaeshin = contiType === '내신대비용';
   const { type, data } = slide;
   const isCover = type === 'cover';
@@ -123,10 +122,10 @@ export default function SlideRenderer({ slide, scale = 1, contiType, animT }: Sl
     flexShrink: 0,
   };
 
-  /* ── COVER (가로형 1080×600) — 애니메이션 표지, 반명·요일은 넣지 않는다 ── */
+  /* ── COVER (가로형 1080×600) — PNG 한 장으로 올라가는 꾸민 표지, 반명·요일은 넣지 않는다 ── */
   if (type === 'cover') {
     return (
-      <AnimatedCover
+      <FunCover
         title={str(data.title)}
         subtitle={str(data.subtitle)}
         subtitleSize={data.subtitleSize}
@@ -136,7 +135,6 @@ export default function SlideRenderer({ slide, scale = 1, contiType, animT }: Sl
         content={data.content ? str(data.content) : undefined}
         items={Array.isArray(data.items) ? safeItems(data.items) : undefined}
         baseStyle={baseStyle}
-        t={animT}
       />
     );
   }
