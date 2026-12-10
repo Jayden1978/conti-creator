@@ -260,6 +260,8 @@ const STANDARD_STEMS: [RegExp, string][] = [
   [/제목/, '다음 글의 제목으로 가장 적절한 것은?'],
 ];
 function fixStem(stem: string, questionType: string): string {
+  // 라벨 괄호를 벗기는 정리 과정에서 "[3점]"의 닫는 괄호까지 잘리는 경우 복구
+  if ((stem.match(/\[/g) || []).length > (stem.match(/\]/g) || []).length) stem = stem + ']';
   const looksValid = /것은|적절|고르|쓰시오|하시오|다음\s*글|알맞은|찾아|곳은|문장은/.test(stem);
   if (stem && looksValid) return stem;
   const std = STANDARD_STEMS.find(([re]) => re.test(questionType));
@@ -667,20 +669,19 @@ function parsePassagesFromAnalysis(analysis: string): Array<{
 }> {
   const passages: ReturnType<typeof parsePassagesFromAnalysis> = [];
 
-  // 다양한 PASSAGE 구분자 패턴 시도
-  const splitPatterns = [
-    /={2,}\s*PASSAGE\s*\d+\s*:/gi,           // === PASSAGE 1:
-    /#{1,3}\s*PASSAGE\s*\d+\s*:/gi,           // ### PASSAGE 1:
-    /PASSAGE\s*\[\d+\]\s*:/gi,                // PASSAGE [1]:
-    /\n\s*PASSAGE\s*\d+\s*:/gi,               // \nPASSAGE 1:
-    /\n\s*={2,}\s*PASSAGE\s*\d+/gi,           // \n=== PASSAGE 1
-  ];
+  // PASSAGE 머리줄로 나눈다. 비전 분석은 이미지마다 따로 돌아 머리줄 모양이 제각각이다
+  // ("=== PASSAGE 1:", "### PASSAGE 1:", "4. PASSAGE 1:", "PASSAGE [1]:") — 한 가지 모양만 골라
+  // 나누면 다른 모양의 지문이 앞 지문 블록에 묻혀 통째로 빠진다. "PASSAGE TEXT"는 숫자가 없어 제외된다.
+  const headerPattern = /(?:^|\n)[ \t]*(?:={2,}|#{1,3}|\d+\.)?[ \t]*\**PASSAGE\s*\[?\d+\]?\s*:/gi;
+  let blocks: string[] = analysis.split(headerPattern).slice(1);
 
-  let blocks: string[] = [];
-  for (const pattern of splitPatterns) {
-    const parts = analysis.split(pattern);
-    if (parts.length > 1) { blocks = parts.slice(1); break; }
-  }
+  // 블록 끝에 붙은 다음 섹션(5. Grammar Points, 6. Exercise Types, 다음 이미지의 1. Grade/Level …)을 잘라낸다.
+  // 안 자르면 마지막 항목(각주 등)이 이 섹션들까지 삼켜 슬라이드에 그대로 찍힌다.
+  const blockEnd = /\n[ \t]*(?:-{3}\s*다음 (?:이미지|파일)\s*-{3}|\#*\s*\**\s*\d+\.\s*\**\s*(?:Grammar Points|Exercise Types|Grade\s*\/?\s*Level|Learning Objectives|Complete Vocabulary))/i;
+  blocks = blocks.map((b) => {
+    const m = b.match(blockEnd);
+    return m && m.index !== undefined ? b.slice(0, m.index) : b;
+  });
 
   // 패턴으로 못 찾으면 PASSAGE TEXT 섹션을 직접 찾기
   if (blocks.length === 0) {
@@ -701,14 +702,14 @@ function parsePassagesFromAnalysis(analysis: string): Array<{
     // 헤더에서 문제번호, 유형 추출
     const header = block.match(/^([^\n]{0,80})/)?.[1] || '';
     // "23번" 처럼 숫자 뒤에 "번"이 붙은 실제 문제번호만 추출 (연도 "2024" 등의 앞 두 자리 오인식 방지)
-    const qNumMatch = header.match(/(\d{1,3})\s*번/);
+    const qNumMatch = header.match(/(\d{1,3})\s*번/) || header.match(/^\s*(?:Problem|No\.?|Q\.?)?\s*(\d{1,3})\s*[—\-–]/i);
     const qNum = qNumMatch ? parseInt(qNumMatch[1]) : null;
     const qTypeMatch = header.match(/[—\-–]\s*(.+)/);
     const qType = qTypeMatch ? cleanPlaceholder(qTypeMatch[1].replace(/={1,}/g, '')) : '';
 
     // PASSAGE TEXT 섹션 추출 — 라벨 뒤 콜론 유무와 무관하게, 라벨 직후부터 다음 섹션 전까지 캡처
     // (콜론을 찾아 헤매는 방식은 콜론이 없으면 블록 뒤쪽 엉뚱한 콜론까지 건너뛰어버림)
-    const textMatch = block.match(/PASSAGE TEXT\**\s*:?\s*([\s\S]*?)(?=\n\s*\*{0,2}(?:CHOICES|FOOTNOTES|UNDERLINED TEXT|GIVEN SENTENCE)\b|={3,}|#{2,}|$)/i);
+    const textMatch = block.match(/PASSAGE TEXT\**\s*(?:\([^)\n]*\))?\s*:?\s*([\s\S]*?)(?=\n\s*\*{0,2}(?:CHOICES|FOOTNOTES|UNDERLINED TEXT|GIVEN SENTENCE)\b|={3,}|#{2,}|$)/i);
     let rawText = textMatch ? textMatch[1].trim() : '';
 
     // 라벨 없이 헤더 줄 바로 다음에 본문이 이어지는 경우 폴백 (모델이 "PASSAGE TEXT:" 라벨을 생략할 때)
@@ -718,6 +719,8 @@ function parsePassagesFromAnalysis(analysis: string): Array<{
     }
     // 모델이 지문을 마크다운 코드블록(```)으로 감싼 경우 펜스 제거
     rawText = rawText.replace(/^```[a-zA-Z]*\n?/, '').replace(/\n?```\s*$/, '').trim();
+    // 프롬프트의 라벨 안내문 "(copy EXACTLY, do NOT change anything):"이 본문 앞에 남은 경우 제거
+    rawText = rawText.replace(/^\(\s*copy EXACTLY[^)]*\)\s*:?\s*/i, '').trim();
 
     // CHOICES 섹션 추출
     const choicesMatch = block.match(/CHOICES\**\s*:?\s*([\s\S]*?)(?=\n\s*\*{0,2}(?:FOOTNOTES|UNDERLINED TEXT|GIVEN SENTENCE)\b|={3,}|#{2,}|$)/i);
@@ -1580,20 +1583,25 @@ RULES:
 - highlightText: dashedText보다 뒤에 나오는 한 문장으로, 빈칸·주제와 연결되는 예시나 근거 문장. 지문 글자 그대로 복사. dashedText와 겹치지 않는다.
 - 모든 설명은 한국어.`;
 
-  let text = '';
-  try {
-    text = await groqChat(
-      [{ role: 'user', content: prompt }],
-      2500,
-      'You are a Korean English teacher assistant. Return ONLY valid JSON. No markdown, no extra text.',
-      undefined,
-      [STRUCTURED_MODEL, STRUCTURED_FALLBACK_MODEL]
-    );
-  } catch (e) {
-    console.error('generateInteractiveAct failed:', e);
-    return null;
+  // 모델이 따옴표를 빠뜨린 JSON을 돌려주는 일이 잦아(실측 2번 중 1번) 읽을 수 있는 응답이 올 때까지 3번까지 다시 요청한다.
+  // 읽지 못하면 그 지문은 Step 2 슬라이드 없이 빠지므로 재시도가 필요하다.
+  let j: any = null;
+  for (let attempt = 0; attempt < 3 && !j; attempt++) {
+    try {
+      const text = await groqChat(
+        [{ role: 'user', content: prompt }],
+        2500,
+        'You are a Korean English teacher assistant. Return ONLY valid JSON. No markdown, no extra text.',
+        undefined,
+        [STRUCTURED_MODEL, STRUCTURED_FALLBACK_MODEL]
+      );
+      const parsed = parseJsonLoose(text);
+      const usable = parsed && (isGrammar ? Array.isArray(parsed.items) && parsed.items.length > 0 : true);
+      if (usable) j = parsed;
+    } catch (e) {
+      console.error('generateInteractiveAct failed:', e);
+    }
   }
-  const j = parseJsonLoose(text);
   if (!j) return null;
 
   const mk = (type: SlideItem['type'], data: any): SlideItem => ({

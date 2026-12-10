@@ -501,8 +501,13 @@ export default function SlideRenderer({ slide, scale = 1, contiType }: SlideRend
         seg.text.split(/(\s+)/).forEach((tok, ti) => {
           if (!tok) return;
           const key = `${si}-${ti}`;
-          const lineStyle: React.CSSProperties = seg.border ? { borderBottom: seg.border, paddingBottom: 1 } : {};
-          if (/^\s+$/.test(tok)) { nodes.push(<span key={key} style={lineStyle}>{tok}</span>); return; }
+          // 밑줄은 단어마다 inline-block 박스의 아래 테두리로 그린다. 줄 높이(2.7)가 큰 inline 요소에 테두리를
+          // 주면 화면에선 멀쩡해도 html2canvas(PNG 저장)가 글자 가운데에 그려 취소선처럼 보인다.
+          // 띄어쓰기는 일반 글자로 둬야 양쪽 정렬 간격이 유지된다.
+          const lineStyle: React.CSSProperties = seg.border
+            ? { display: 'inline-block', lineHeight: 1.35, borderBottom: seg.border, paddingBottom: 3 }
+            : {};
+          if (/^\s+$/.test(tok)) { nodes.push(<span key={key}>{tok}</span>); return; }
           const bare = tok.replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, '').toLowerCase();
           const meaning = bare && !usedGloss.has(bare) ? glossMap.get(bare) : undefined;
           if (meaning) {
