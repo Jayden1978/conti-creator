@@ -9,13 +9,13 @@ const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
 // 결정적 출력이 중요한 구조화 JSON 생성에는 적합하지 않다.
 // groq/compound·compound-mini는 2026-09-21에 Groq에서 종료됨(404 model_not_found).
 const PRIMARY_MODEL = 'openai/gpt-oss-120b';
-const FALLBACK_MODEL = 'qwen/qwen3.6-27b';
+const FALLBACK_MODEL = 'qwen/qwen3.8-27b';
 // 슬라이드별 구조화 JSON 생성(어휘/퀴즈/꼬리질문 등) 전용 — 도구 호출을 하지 않는 순수
 // reasoning 모델이라 출력이 안정적이다. TPM 한도는 8,000으로 더 적지만 프롬프트가
 // 작아서(장당 한 번 호출) 충분하다.
 const STRUCTURED_MODEL = 'openai/gpt-oss-120b';
-const STRUCTURED_FALLBACK_MODEL = 'qwen/qwen3.6-27b';
-const VISION_MODEL = 'qwen/qwen3.6-27b';
+const STRUCTURED_FALLBACK_MODEL = 'qwen/qwen3.8-27b';
+const VISION_MODEL = 'qwen/qwen3.8-27b';
 
 /**
  * 이미지 파일들 + 프롬프트를 Groq 비전 모델(Qwen)에 보내고 텍스트 응답을 반환.
