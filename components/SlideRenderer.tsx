@@ -508,6 +508,23 @@ export default function SlideRenderer({ slide, scale = 1, contiType }: SlideRend
             ? { display: 'inline-block', lineHeight: 1.35, borderBottom: seg.border, paddingBottom: 3 }
             : {};
           if (/^\s+$/.test(tok)) { nodes.push(<span key={key}>{tok}</span>); return; }
+          // 빈칸(____)은 글자 '_'로 두면 점선 밑줄과 겹치거나 PNG에서 사라지므로 실제 선으로 그린다
+          if (/_{2,}/.test(tok)) {
+            tok.split(/(_{2,})/).forEach((part, pi) => {
+              if (!part) return;
+              if (/^_+$/.test(part)) {
+                nodes.push(
+                  <span key={`${key}-${pi}`} style={{
+                    display: 'inline-block', width: `${Math.min(14, Math.max(7, part.length * 0.6))}em`,
+                    height: '1em', borderBottom: '2px solid #f4f4f5', margin: '0 3px', verticalAlign: 'baseline',
+                  }} />
+                );
+              } else {
+                nodes.push(<span key={`${key}-${pi}`} style={lineStyle}>{part}</span>);
+              }
+            });
+            return;
+          }
           const bare = tok.replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, '').toLowerCase();
           const meaning = bare && !usedGloss.has(bare) ? glossMap.get(bare) : undefined;
           if (meaning) {
