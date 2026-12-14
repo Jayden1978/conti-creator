@@ -419,17 +419,23 @@ function editDistance(a: string, b: string): number {
   return dp[b.length];
 }
 function snapToStandardStem(stem: string): string {
-  const points = stem.match(/\[\s*\d+(?:\.\d+)?\s*점\s*\]/)?.[0] || '';
-  const core = stem.replace(/\[\s*\d+(?:\.\d+)?\s*점\s*\]/, '').replace(/^\s*[\d~\-–\[\]\s.]*/, '').trim();
+  // 배점 표시도 "[3윐]", "[3 ]"처럼 깨져 들어오므로 숫자만 살려 "[3점]"으로 다시 쓴다
+  const pointRe = /\[\s*(\d+(?:\.\d+)?)\s*[^\]\s\d]?\s*\]/;
+  const pm = stem.match(pointRe);
+  const points = pm ? `[${pm[1]}점]` : '';
+  const core = stem.replace(pointRe, '').replace(/(?:^|\s)점(?=\s*\?)/, '')
+    .replace(/^\s*[\d~～\-–\[\]\s.]*/, '').replace(/\]\s*$/, '').trim();
   const squash = (t: string) => t.replace(/[\s,.?]/g, '');
   let best = '';
   let bestRatio = 1;
-  for (const [, std] of STANDARD_STEMS) {
+  // 여러 문항을 묶는 "[31~34] 다음 빈칸에 … 고르시오." 발문도 후보에 넣는다
+  const candidates = [...STANDARD_STEMS.map(([, std]) => std), '다음 빈칸에 들어갈 말로 가장 적절한 것을 고르시오.'];
+  for (const std of candidates) {
     const a = squash(core), b = squash(std);
     const ratio = editDistance(a, b) / Math.max(a.length, b.length);
     if (ratio < bestRatio) { bestRatio = ratio; best = std; }
   }
-  if (!best || bestRatio === 0 || bestRatio > 0.25) return stem;
+  if (!best || bestRatio > 0.25) return stem;
   return points ? `${best} ${points}` : best;
 }
 
