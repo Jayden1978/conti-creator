@@ -170,6 +170,114 @@ export function repairPdfText(text: string): string {
 }
 
 
+// ── 지문 원문 복원 ──
+// 분석 모델이 긴 자료에서 지문을 줄이거나("Animals argue…", "Our ...") 낱말을 바꿔 쓰는 일이 있다.
+// PDF 텍스트 레이어가 있으면 모델이 쓴 지문의 첫 단어들로 원문 위치를 찾아, 원문 그대로 다시 넣는다.
+const CIRCLES = '①②③④⑤';
+const wordKey = (w: string) => w.replace(/[①②③④⑤]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const HANGUL = /[가-힣]/;
+
+type SrcToken = { key: string; line: number };
+
+function tokenizeSource(lines: string[]): SrcToken[] {
+  const toks: SrcToken[] = [];
+  lines.forEach((l, i) => {
+    for (const w of l.split(/\s+/)) {
+      const key = wordKey(w);
+      if (key) toks.push({ key, line: i });
+    }
+  });
+  return toks;
+}
+
+function findSeq(toks: SrcToken[], keys: string[], from = 0): number {
+  if (keys.length === 0) return -1;
+  outer: for (let i = from; i + keys.length <= toks.length; i++) {
+    for (let j = 0; j < keys.length; j++) if (toks[i + j].key !== keys[j]) continue outer;
+    return i;
+  }
+  return -1;
+}
+
+// 지문이 끝나는 줄: 한글이 든 줄(발문·각주·다음 문항 머리), "*"로 시작하는 각주, 줄머리 ①② 선택지 목록
+function passageEndLine(lines: string[], startLine: number): number {
+  for (let i = startLine + 1; i < lines.length; i++) {
+    const l = lines[i].trim();
+    if (!l) continue;
+    if (HANGUL.test(l) || /^\*/.test(l) || /^\d{1,2}\.\s*$/.test(l)) return i;
+    if (/^①/.test(l)) {
+      const next = lines.slice(i + 1).find((x) => x.trim());
+      if (next && /^②/.test(next.trim())) return i;
+    }
+  }
+  return lines.length;
+}
+
+// 지문 바로 뒤의 줄머리 ①~⑤ 선택지를 원문 그대로 읽는다(선택지가 여러 줄로 감긴 경우 이어 붙인다)
+function readChoices(lines: string[], fromLine: number): string[] {
+  const out: string[] = [];
+  for (let i = fromLine; i < lines.length && out.length < 5; i++) {
+    const l = lines[i].trim();
+    if (!l) continue;
+    const ci = CIRCLES.indexOf(l[0]);
+    if (ci === out.length) { out.push(l); continue; }
+    if (out.length > 0 && ci < 0 && !HANGUL.test(l) && !/^\*/.test(l)) { out[out.length - 1] += ' ' + l; continue; }
+    if (out.length > 0) break;
+    if (HANGUL.test(l) || /^\*/.test(l)) continue; // 각주는 건너뛴다
+    break;
+  }
+  return out.length === 5 ? out.map((c) => c.replace(/\s+/g, ' ')) : [];
+}
+
+function restorePassagesFromSource(analysis: string, source: string): string {
+  const lines = source.split('\n');
+  const toks = tokenizeSource(lines);
+  if (toks.length === 0) return analysis;
+  const textRe = /(PASSAGE TEXT\**\s*(?:\([^)\n]*\))?\s*:?\s*)([\s\S]*?)(?=\n\s*\*{0,2}(?:CHOICES|FOOTNOTES|UNDERLINED TEXT|GIVEN SENTENCE)\b|={3,}|#{2,}|$)/gi;
+  const choicesFix: { at: number; choices: string[] }[] = [];
+
+  const out = analysis.replace(textRe, (whole, label: string, body: string, offset: number) => {
+    const words = body.replace(/[.…]{2,}|…/g, ' ').split(/\s+/).map(wordKey).filter(Boolean);
+    if (words.length < 4) return whole;
+    // 시작: 모델 지문의 첫 5단어(맞는 곳이 없으면 2~6번째 단어)를 원문에서 찾는다
+    let startTok = findSeq(toks, words.slice(0, 5));
+    if (startTok < 0) startTok = findSeq(toks, words.slice(1, 6));
+    if (startTok < 0) return whole;
+    const startLine = toks[startTok].line;
+    const endLine = passageEndLine(lines, startLine);
+    // 시작 줄 안에서 지문 첫 단어 앞의 글자(번호·발문)는 버린다
+    const firstWord = lines[startLine].split(/\s+/).findIndex((w) => wordKey(w) === toks[startTok].key);
+    const firstLine = lines[startLine].trim().split(/\s+/).slice(Math.max(0, firstWord)).join(' ');
+    const restored = [firstLine, ...lines.slice(startLine + 1, endLine)]
+      .map((l) => l.trim()).filter(Boolean).join(' ')
+      .replace(/(\w)- (\w)/g, '$1-$2')
+      .replace(/\s+/g, ' ').trim();
+    const restoredKeys = new Set(restored.split(/\s+/).map(wordKey).filter(Boolean));
+    const overlap = words.filter((w) => restoredKeys.has(w)).length / words.length;
+    // 원문에서 엉뚱한 곳을 잡았으면(겹치는 단어가 적으면) 모델 지문을 그대로 둔다
+    if (overlap < 0.6 || restored.length < 40) return whole;
+    const choices = readChoices(lines, endLine);
+    if (choices.length) choicesFix.push({ at: offset, choices });
+    return label + restored + '\n';
+  });
+
+  if (choicesFix.length === 0) return out;
+  // 줄여 쓴 선택지("② ... (list continues as in source)")는 원문 선택지로 바꾼다
+  return out.replace(/(=== PASSAGE[\s\S]*?)(?==== PASSAGE|$)/g, (block) => {
+    const m = block.match(/(CHOICES\**\s*:?\s*)([\s\S]*?)(?=\n\s*\*{0,2}(?:FOOTNOTES|UNDERLINED TEXT|GIVEN SENTENCE)\b|$)/i);
+    if (!m) return block;
+    const existing = splitChoices(m[2]);
+    const bad = existing.length < 5 || existing.some((c) => /\.\.\.|…|continues/i.test(c));
+    if (!bad) return block;
+    const firstWords = (block.match(/PASSAGE TEXT\**\s*:?\s*([^\n]{0,60})/i)?.[1] || '').split(/\s+/).map(wordKey).filter(Boolean).slice(0, 5);
+    const startTok = findSeq(toks, firstWords);
+    if (startTok < 0) return block;
+    const choices = readChoices(lines, passageEndLine(lines, toks[startTok].line));
+    if (!choices.length) return block;
+    return block.replace(m[0], m[1] + '\n' + choices.join('\n') + '\n');
+  });
+}
+
 // ── 분석에서 빠진 지문 복구 ──
 // AI가 긴 자료에서 지문 하나를 통째로 빠뜨리는 경우가 있어(예: 어법 4지문 중 3지문만 출력),
 // 원문에서 ①~⑤가 한 벌씩 들어 있는 지문을 직접 찾아 두고, 분석 결과에 없는 지문은 그대로 덧붙인다.
@@ -295,11 +403,41 @@ function restoreBlank(text: string, qType: string): string {
   return text.replace(/([A-Za-z,])[ \t]+([.,;:?!])/, '$1 ____________$2');
 }
 
+// 스캔본을 글자 인식하면 "다음 관의 묑줄 친 부분 중, … 윁윈하지 않은 것은?"처럼 모양이 비슷한 글자로 깨진다.
+// 표준 발문과 거의 같은데 몇 글자만 다르면 표준 발문으로 바로잡는다([3점] 표시는 살린다).
+function editDistance(a: string, b: string): number {
+  const dp = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = dp[0];
+    dp[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const tmp = dp[j];
+      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = tmp;
+    }
+  }
+  return dp[b.length];
+}
+function snapToStandardStem(stem: string): string {
+  const points = stem.match(/\[\s*\d+(?:\.\d+)?\s*점\s*\]/)?.[0] || '';
+  const core = stem.replace(/\[\s*\d+(?:\.\d+)?\s*점\s*\]/, '').replace(/^\s*[\d~\-–\[\]\s.]*/, '').trim();
+  const squash = (t: string) => t.replace(/[\s,.?]/g, '');
+  let best = '';
+  let bestRatio = 1;
+  for (const [, std] of STANDARD_STEMS) {
+    const a = squash(core), b = squash(std);
+    const ratio = editDistance(a, b) / Math.max(a.length, b.length);
+    if (ratio < bestRatio) { bestRatio = ratio; best = std; }
+  }
+  if (!best || bestRatio === 0 || bestRatio > 0.25) return stem;
+  return points ? `${best} ${points}` : best;
+}
+
 function fixStem(stem: string, questionType: string): string {
   // 라벨 괄호를 벗기는 정리 과정에서 "[3점]"의 닫는 괄호까지 잘리는 경우 복구
   if ((stem.match(/\[/g) || []).length > (stem.match(/\]/g) || []).length) stem = stem + ']';
   const looksValid = /것은|적절|고르|쓰시오|하시오|다음\s*글|알맞은|찾아|곳은|문장은/.test(stem);
-  if (stem && looksValid) return stem;
+  if (stem && looksValid) return snapToStandardStem(stem);
   const std = STANDARD_STEMS.find(([re]) => re.test(questionType));
   return std ? std[1] : '';
 }
@@ -458,11 +596,12 @@ export async function analyzeLessonMaterial(
       const promptText = texts.length > 0
         ? `Additional text from PDF:\n${texts.join('\n\n')}\n\n${ANALYSIS_PROMPT}`
         : ANALYSIS_PROMPT;
-      return groqVision(
+      const visionResult = await groqVision(
         renderedImages,
         promptText,
         'You are an expert at extracting content from English lesson material images and text. Copy ALL reading passages EXACTLY as written. Never summarize. Never ask a clarifying question or refuse — always attempt extraction with whatever is given and mark missing fields as not provided.'
       );
+      return texts.length ? restorePassagesFromSource(visionResult, texts.join('\n')) : visionResult;
     }
 
     const combined = texts.join('\n\n--- 다음 파일 ---\n\n');
@@ -475,7 +614,7 @@ export async function analyzeLessonMaterial(
       8000,
       'You are an expert at extracting content from English lesson materials. Your most critical job is to copy ALL reading passages EXACTLY as written. Never summarize. Never ask a clarifying question or refuse — always attempt extraction with whatever is given and mark missing fields as not provided.'
     );
-    return appendMissingChainPassages(result, chains);
+    return restorePassagesFromSource(appendMissingChainPassages(result, chains), combined);
   }
 
   /* ── 이미지 처리 (PDF 혼합 포함) ── */
