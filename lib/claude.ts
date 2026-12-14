@@ -141,7 +141,118 @@ async function extractPdfText(base64: string): Promise<string> {
   const pdfParse = require('pdf-parse');
   const buffer = Buffer.from(base64, 'base64');
   const data = await pdfParse(buffer);
+  // 시험지 페이지 전체를 넣고 일부만 잘라 보이게 만든 PDF는 안 보이는 문제의 글자가 그대로 남아 있다.
+  // (예: 어법 4지문 PDF에 30~32번 지문과 깨진 한글 발문이 숨어 있었다.) 잘린 글자가 많으면 보이는 글자만 쓴다.
+  try {
+    const visible = await extractVisiblePdfText(base64);
+    if (visible && visible.dropped > visible.kept * 0.2 && visible.text.trim().length > 200) {
+      return repairPdfText(visible.text);
+    }
+  } catch (e) {
+    console.error('extractVisiblePdfText failed:', e);
+  }
   return repairPdfText(data.text || '');
+}
+
+type Mat = number[];
+const matMul = (m: Mat, n: Mat): Mat => [
+  m[0] * n[0] + m[1] * n[2], m[0] * n[1] + m[1] * n[3],
+  m[2] * n[0] + m[3] * n[2], m[2] * n[1] + m[3] * n[3],
+  m[4] * n[0] + m[5] * n[2] + n[4], m[4] * n[1] + m[5] * n[3] + n[5],
+];
+const matApply = (m: Mat, x: number, y: number) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+function boxOf(m: Mat, x0: number, y0: number, x1: number, y1: number): Mat {
+  const pts = [matApply(m, x0, y0), matApply(m, x1, y0), matApply(m, x0, y1), matApply(m, x1, y1)];
+  const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]);
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+}
+const boxAnd = (a: Mat | null, b: Mat): Mat => (!a ? b : [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])]);
+const inBox = (r: Mat | null, x: number, y: number) => !r || (x >= r[0] - 1 && x <= r[2] + 1 && y >= r[1] - 1 && y <= r[3] + 1);
+
+/**
+ * 화면에 실제로 보이는 글자만 뽑는다. 그리기 명령을 따라가며 잘라내기 영역(폼 BBox, clip 경로의 외곽 사각형)을
+ * 추적하고, 글자 줄의 시작점이 그 영역 밖이면 버린다. dropped/kept는 버린 글자 수와 남긴 글자 수.
+ */
+async function extractVisiblePdfText(base64: string): Promise<{ text: string; kept: number; dropped: number }> {
+  const pdfjsLib = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const g0 = globalThis as any;
+  // @ts-ignore — 워커 파일에는 타입 선언이 없다
+  if (!g0.pdfjsWorker) g0.pdfjsWorker = await import('pdfjs-dist/legacy/build/pdf.worker.mjs');
+  const OPS = pdfjsLib.OPS as Record<string, number>;
+  const doc = await pdfjsLib.getDocument({ data: new Uint8Array(Buffer.from(base64, 'base64')) }).promise;
+  const pages: string[] = [];
+  let kept = 0, dropped = 0;
+  for (let p = 1; p <= doc.numPages; p++) {
+    const page = await doc.getPage(p);
+    const { fnArray, argsArray } = await page.getOperatorList();
+    type G = { ctm: Mat; clip: Mat | null };
+    type T = { tm: Mat; tlm: Mat; size: number; cs: number; ws: number; lead: number; hs: number; rise: number };
+    let g: G = { ctm: [1, 0, 0, 1, 0, 0], clip: null };
+    let t: T = { tm: [1, 0, 0, 1, 0, 0], tlm: [1, 0, 0, 1, 0, 0], size: 0, cs: 0, ws: 0, lead: 0, hs: 1, rise: 0 };
+    const stack: [G, T][] = [];
+    let pendingClip = false;
+    const chunks: { y: number; s: string; h: number }[] = [];
+    const moveText = (x: number, y: number) => { t.tlm = matMul([1, 0, 0, 1, x, y], t.tlm); t.tm = t.tlm.slice(); };
+    const arr = (a: any): Mat => Array.from(a.length === 1 ? a[0] : a) as Mat;
+    for (let i = 0; i < fnArray.length; i++) {
+      const fn = fnArray[i];
+      const a: any = argsArray[i];
+      if (fn === OPS.save) stack.push([{ ...g }, { ...t }]);
+      else if (fn === OPS.restore || fn === OPS.paintFormXObjectEnd) { const s = stack.pop(); if (s) [g, t] = s; }
+      else if (fn === OPS.transform) g = { ...g, ctm: matMul(arr(a), g.ctm) };
+      else if (fn === OPS.paintFormXObjectBegin) {
+        stack.push([{ ...g }, { ...t }]);
+        if (a[0]) g = { ...g, ctm: matMul(Array.from(a[0]) as Mat, g.ctm) };
+        if (a[1]) g = { ...g, clip: boxAnd(g.clip, boxOf(g.ctm, a[1][0], a[1][1], a[1][2], a[1][3])) };
+      }
+      else if (fn === OPS.clip || fn === OPS.eoClip) pendingClip = true;
+      else if (fn === OPS.constructPath) {
+        const mm = a[2];
+        if (pendingClip && mm) g = { ...g, clip: boxAnd(g.clip, boxOf(g.ctm, mm[0], mm[1], mm[2], mm[3])) };
+        pendingClip = false;
+      }
+      else if (fn === OPS.beginText) { t.tm = [1, 0, 0, 1, 0, 0]; t.tlm = [1, 0, 0, 1, 0, 0]; }
+      else if (fn === OPS.setTextMatrix) { t.tm = arr(a); t.tlm = t.tm.slice(); }
+      else if (fn === OPS.setFont) t.size = a[1];
+      else if (fn === OPS.setCharSpacing) t.cs = a[0];
+      else if (fn === OPS.setWordSpacing) t.ws = a[0];
+      else if (fn === OPS.setHScale) t.hs = a[0] / 100;
+      else if (fn === OPS.setLeading) t.lead = a[0];
+      else if (fn === OPS.setTextRise) t.rise = a[0];
+      else if (fn === OPS.moveText) moveText(a[0], a[1]);
+      else if (fn === OPS.setLeadingMoveText) { t.lead = -a[1]; moveText(a[0], a[1]); }
+      else if (fn === OPS.nextLine) moveText(0, -t.lead);
+      else if (fn === OPS.showText || fn === OPS.showSpacedText || fn === OPS.nextLineShowText || fn === OPS.nextLineSetSpacingShowText) {
+        if (fn === OPS.nextLineShowText || fn === OPS.nextLineSetSpacingShowText) moveText(0, -t.lead);
+        const glyphs: any[] = (fn === OPS.nextLineSetSpacingShowText ? a[2] : a[0]) || [];
+        const dev = matMul(t.tm, g.ctm);
+        const [x, y] = matApply(dev, 0, t.rise);
+        const size = Math.abs(t.size) || 1;
+        let s = '';
+        let adv = 0;
+        for (const gl of glyphs) {
+          if (typeof gl === 'number') { adv += (-gl / 1000) * size * t.hs; if (gl <= -250) s += ' '; continue; }
+          if (!gl) continue;
+          s += gl.unicode ?? '';
+          adv += ((gl.width || 0) * size / 1000 + t.cs + (gl.isSpace ? t.ws : 0)) * t.hs;
+        }
+        t.tm = matMul([1, 0, 0, 1, adv, 0], t.tm);
+        if (!s) continue;
+        const n = s.replace(/\s/g, '').length;
+        if (inBox(g.clip, x, y)) { chunks.push({ y, s, h: size * (Math.hypot(dev[2], dev[3]) || 1) }); kept += n; }
+        else dropped += n;
+      }
+    }
+    let out = '';
+    let prev: { y: number; h: number } | null = null;
+    for (const c of chunks) {
+      if (prev && Math.abs(c.y - prev.y) > Math.max(2, prev.h * 0.5)) out += '\n';
+      out += c.s;
+      prev = c;
+    }
+    pages.push(out);
+  }
+  return { text: pages.join('\n'), kept, dropped };
 }
 
 /**
@@ -229,10 +340,33 @@ function readChoices(lines: string[], fromLine: number): string[] {
   return out.length === 5 ? out.map((c) => c.replace(/\s+/g, ' ')) : [];
 }
 
+// 분석 모델이 자료에 없는 지문을 기억으로 지어내 붙이는 일이 있다(어법 4지문 PDF에 30~32번 지문 12개를 추가).
+// 지문의 첫 단어들이 원문 어디에도 없으면 그 지문 블록을 통째로 뺀다.
+function dropInventedPassages(analysis: string, toks: SrcToken[]): string {
+  const header = /(?:^|\n)[ \t]*(?:={2,}|#{1,3}|\d+\.)?[ \t]*\**PASSAGE\s*\[?\d+\]?\s*:/gi;
+  const starts = [...analysis.matchAll(header)].map((m) => m.index!);
+  if (starts.length === 0) return analysis;
+  // 마지막 지문 블록 뒤의 "5. Grammar Points" 등은 남긴다
+  const tailMatch = analysis.slice(starts[starts.length - 1]).match(/\n[ \t]*\#*\s*\**\s*5\.\s*\**\s*Grammar Points/i);
+  const tailAt = tailMatch ? starts[starts.length - 1] + tailMatch.index! : analysis.length;
+  let out = analysis.slice(0, starts[0]);
+  starts.forEach((st, i) => {
+    const block = analysis.slice(st, i + 1 < starts.length ? starts[i + 1] : tailAt);
+    const body = block.match(/PASSAGE TEXT\**\s*(?:\([^)\n]*\))?\s*:?\s*([\s\S]*?)(?=\n\s*\*{0,2}(?:CHOICES|FOOTNOTES|UNDERLINED TEXT|GIVEN SENTENCE)\b|={3,}|#{2,}|$)/i)?.[1] || '';
+    const words = body.replace(/[.…]{2,}|…/g, ' ').split(/\s+/).map(wordKey).filter(Boolean);
+    const found = words.length >= 4 && [0, 1, 2, 3].some((k) => findSeq(toks, words.slice(k, k + 4)) >= 0);
+    if (found) out += block;
+    else console.warn('[analysis] 원문에 없는 지문을 뺐습니다:', words.slice(0, 8).join(' '));
+  });
+  return out + analysis.slice(tailAt);
+}
+
 function restorePassagesFromSource(analysis: string, source: string): string {
   const lines = source.split('\n');
   const toks = tokenizeSource(lines);
-  if (toks.length === 0) return analysis;
+  // 영어 원문이 거의 없으면(스캔본 등) 대조할 근거가 없으니 손대지 않는다
+  if (toks.length < 80) return analysis;
+  analysis = dropInventedPassages(analysis, toks);
   const textRe = /(PASSAGE TEXT\**\s*(?:\([^)\n]*\))?\s*:?\s*)([\s\S]*?)(?=\n\s*\*{0,2}(?:CHOICES|FOOTNOTES|UNDERLINED TEXT|GIVEN SENTENCE)\b|={3,}|#{2,}|$)/gi;
   const choicesFix: { at: number; choices: string[] }[] = [];
 
