@@ -1840,11 +1840,26 @@ function exactIn(text: string, phrase: unknown): string {
 }
 
 // 앞말 받침에 맞는 조사 (영문·숫자로 끝나면 읽는 소리 대신 받침 없는 쪽으로)
-function josa(word: string, withBatchim: string, withoutBatchim: string): string {
+export function josa(word: string, withBatchim: string, withoutBatchim: string): string {
   const last = word.trim().slice(-1);
+  // 영어 낱말은 읽을 때의 끝소리로 고른다: that(댓)은, depending(디펜딩)을 / to foster(포스터)는, rely(릴라이)를
+  if (/[A-Za-z]/.test(last)) {
+    return /(ing|m|n|l|ck|k|t|p)$/i.test(word.trim()) ? withBatchim : withoutBatchim;
+  }
   const code = last.charCodeAt(0) - 0xac00;
   if (code < 0 || code > 11171) return withoutBatchim;
   return code % 28 ? withBatchim : withoutBatchim;
+}
+
+// 지문에서 ①~⑤ 바로 뒤의 밑줄 낱말을 읽는다. "to"로 시작하면 다음 낱말까지(to repeat).
+export function markedWordAfter(text: string, num: string): string {
+  const circle = '①②③④⑤'[Number(num) - 1];
+  if (!circle) return '';
+  const i = text.indexOf(circle);
+  if (i < 0) return '';
+  const words = text.slice(i + 1).trim().split(/\s+/).map((w) => w.replace(/^[“"‘']+|[,.;:!?”"’')]+$/g, ''));
+  if (!words[0] || !/[A-Za-z]/.test(words[0])) return '';
+  return /^to$/i.test(words[0]) && words[1] ? `${words[0]} ${words[1]}` : words[0];
 }
 
 export async function generateInteractiveAct(
@@ -1948,7 +1963,11 @@ RULES:
       (n: string, f: string) => `${n}번에 ${f}${josa(f, '은', '는')} 출제자가 무엇을 물어보는 걸까요?`,
     ];
     const items = raw.map((it: any, i: number) => {
-      const focus = it.focus.trim().replace(/[?？.]+$/, '').replace(/(을|를|은|는)\/(을|를|은|는)$/, '');
+      let focus = it.focus.trim().replace(/[?？.]+$/, '').replace(/(을|를|은|는)\/(을|를|은|는)$/, '');
+      // 모델이 밑줄 친 낱말 대신 그 앞뒤 구절("individual successes", "self-focused agency or control")을
+      // focus로 고르는 일이 잦다. 영어로만 된 focus는 지문에서 그 번호 바로 뒤의 낱말로 바꾼다.
+      const marked = markedWordAfter(passageText, numOf(it.number));
+      if (marked && !/[\uAC00-\uD7A3]/.test(focus)) focus = marked;
       return { question: templates[i](numOf(it.number), focus), answer: String(it.answer ?? '').trim(), emphasis: i > 0 };
     });
     if (!items.length) return null;
