@@ -265,11 +265,12 @@ export function repairPdfText(text: string): string {
   const symbols = ['!', '"', '#', '$', '%'];
   const circles = ['①', '②', '③', '④', '⑤'];
   // 강한 신호가 없으면 그대로 둔다: 단어 앞에 붙은 !, #, $, % 가 모두 있어야 함
-  const glued = (sym: string) => new RegExp(`(^|[\\s(])\\${sym}(?=[A-Za-z])`, 'm').test(text);
+  // 표시가 따옴표 안에 붙는 경우도 있다(예: ‘%improving’)
+  const glued = (sym: string) => new RegExp(`(^|[\\s(‘“'])\\${sym}(?=[A-Za-z])`, 'm').test(text);
   if (!['!', '#', '$', '%'].every(glued)) return text;
 
   let expect = 0;
-  return text.replace(/(^|[\s(])([!"#$%])(?=[A-Za-z])/gm, (m, pre: string, sym: string) => {
+  return text.replace(/(^|[\s(‘“'])([!"#$%])(?=[A-Za-z])/gm, (m, pre: string, sym: string) => {
     if (sym === symbols[expect]) {
       const out = pre + circles[expect];
       expect = (expect + 1) % 5;
