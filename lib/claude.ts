@@ -413,6 +413,42 @@ function restorePassagesFromSource(analysis: string, source: string): string {
   });
 }
 
+// 지문 아래 단어 뜻(각주)은 AI가 'None'으로 적고 빠뜨리는 일이 있어, 원문에서 찾아 그대로 넣는다.
+function restoreFootnotesFromSource(analysis: string, source: string): string {
+  const lines = source.split('\n');
+  const toks = tokenizeSource(lines);
+  if (toks.length === 0) return analysis;
+  const blockRe = /=== PASSAGE[\s\S]*?(?==== PASSAGE|$)/g;
+  const startLineOf = (block: string) => {
+    const words = (block.match(/PASSAGE TEXT\**\s*(?:\([^)\n]*\))?\s*:?\s*([\s\S]{0,200})/i)?.[1] || '').split(/\s+/).map(wordKey).filter(Boolean);
+    if (words.length < 5) return -1;
+    let at = findSeq(toks, words.slice(0, 5));
+    if (at < 0) at = findSeq(toks, words.slice(1, 6));
+    return at < 0 ? -1 : toks[at].line;
+  };
+  const starts = (analysis.match(blockRe) || []).map(startLineOf).filter((n) => n >= 0);
+  return analysis.replace(blockRe, (block) => {
+    const start = startLineOf(block);
+    if (start < 0) return block;
+    // 이 지문 시작부터 다음 지문(또는 다음 문항 번호) 전까지만 본다
+    const end = Math.min(lines.length, ...starts.filter((n) => n > start));
+    const body = block.toLowerCase();
+    const notes: string[] = [];
+    for (let i = start; i < end; i++) {
+      const l = lines[i].trim();
+      if (i > start && /^\d{1,2}\s*[.)]\s*\S/.test(l)) break;
+      if (!/^\*{1,3}\s*[A-Za-z][^:：]*[:：]\s*\S/.test(l)) continue;
+      // 다른 지문의 각주가 섞이지 않게, 뜻을 단 낱말이 이 지문에 있을 때만 넣는다
+      const head = l.match(/^\*+\s*([A-Za-z]+)/)![1].toLowerCase();
+      if (body.includes(head.slice(0, Math.max(3, head.length - 2)))) notes.push(l);
+    }
+    if (!notes.length) return block;
+    const filled = `FOOTNOTES:\n${notes.join('\n')}\n`;
+    const footRe = /\*{0,2}FOOTNOTES\**\s*:?[\s\S]*?(?=\n\s*\*{0,2}(?:UNDERLINED TEXT|GIVEN SENTENCE|CHOICES)\b|={3,}|#{2,}|$)/i;
+    return footRe.test(block) ? block.replace(footRe, () => filled.trimEnd()) : `${block.trimEnd()}\n${filled}\n`;
+  });
+}
+
 // ── 분석에서 빠진 지문 복구 ──
 // AI가 긴 자료에서 지문 하나를 통째로 빠뜨리는 경우가 있어(예: 어법 4지문 중 3지문만 출력),
 // 원문에서 ①~⑤가 한 벌씩 들어 있는 지문을 직접 찾아 두고, 분석 결과에 없는 지문은 그대로 덧붙인다.
@@ -693,7 +729,7 @@ export async function analyzeTextContent(text: string): Promise<string> {
     'You are an expert at extracting content from English lesson materials. Your most critical job is to copy ALL reading passages EXACTLY as written. Never summarize. Never ask a clarifying question or refuse — always attempt extraction with whatever is given and mark missing fields as not provided.'
   );
   // PDF와 똑같이, AI가 줄이거나 빠뜨린 부분(순서 배열의 (A)(B)(C) 등)을 붙여 넣은 원문에서 되살린다
-  return restorePassagesFromSource(appendMissingChainPassages(result, findCircleChainPassages(text)), text);
+  return restoreFootnotesFromSource(restorePassagesFromSource(appendMissingChainPassages(result, findCircleChainPassages(text)), text), text);
 }
 
 export async function analyzeLessonMaterial(
@@ -744,7 +780,7 @@ export async function analyzeLessonMaterial(
         promptText,
         'You are an expert at extracting content from English lesson material images and text. Copy ALL reading passages EXACTLY as written. Never summarize. Never ask a clarifying question or refuse — always attempt extraction with whatever is given and mark missing fields as not provided.'
       );
-      return texts.length ? restorePassagesFromSource(visionResult, texts.join('\n')) : visionResult;
+      return texts.length ? restoreFootnotesFromSource(restorePassagesFromSource(visionResult, texts.join('\n')), texts.join('\n')) : visionResult;
     }
 
     const combined = texts.join('\n\n--- 다음 파일 ---\n\n');
@@ -757,7 +793,7 @@ export async function analyzeLessonMaterial(
       8000,
       'You are an expert at extracting content from English lesson materials. Your most critical job is to copy ALL reading passages EXACTLY as written. Never summarize. Never ask a clarifying question or refuse — always attempt extraction with whatever is given and mark missing fields as not provided.'
     );
-    return restorePassagesFromSource(appendMissingChainPassages(result, chains), combined);
+    return restoreFootnotesFromSource(restorePassagesFromSource(appendMissingChainPassages(result, chains), combined), combined);
   }
 
   /* ── 이미지 처리 (PDF 혼합 포함) ── */
