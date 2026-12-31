@@ -5,6 +5,7 @@ import SlideRenderer, { COVER_W, COVER_H, SLIDE_W, SLIDE_H, PASSAGE_W, PASSAGE_H
 import { BOARD_W, BOARD_H } from '@/components/BoardSlide';
 import SlideApproveToggle from './SlideApproveToggle';
 import SlideEditModal from '@/components/SlideEditModal';
+import { isFormSlide } from '@/lib/lecture';
 import { fillBoardQuestions, isEmptyBoard } from '@/lib/fillBoardQuestions';
 import type { SlideItem } from '@/lib/types';
 
@@ -136,7 +137,7 @@ export default function SlidesGrid({ slides: initialSlides, contiType, projectId
                   onClick={() => setEditing(slide)}
                   className="text-xs text-gray-500 hover:text-orange-400 transition"
                 >
-                  ✏️
+                  {!isFormSlide(slide) ? '✏️' : slide.data.lecture ? '✏️ 표지 내용' : '✏️ 문제 사진'}
                 </button>
               </div>
             </div>

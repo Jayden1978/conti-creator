@@ -32,9 +32,9 @@ export default function ExportPage({ params }: { params: Promise<{ id: string }>
 
   const SLIDE_TYPE_LABELS: Record<SlideItem['type'], string> = {
     'cover': '표지',
-    'feedback': '미니피드백',
+    'feedback': '학습피드백',
     'assignment-feedback': '과제피드백',
-    'common-qa': '공통질문',
+    'common-qa': '공통문제',
     'objectives': '학습목표',
     'vocabulary': '어휘',
     'passage': '통지문',
@@ -69,7 +69,7 @@ export default function ExportPage({ params }: { params: Promise<{ id: string }>
       for (let i = 0; i < slideRefs.current.length; i++) {
         const el = slideRefs.current[i];
         if (!el) continue;
-        const canvas = await withTextFix(() => html2canvas(el, { scale: 2, useCORS: true, backgroundColor: null }));
+        const canvas = await withTextFix(slides[i], () => html2canvas(el, { scale: slides[i].type === 'common-qa' ? 3 : 2, useCORS: true, backgroundColor: null }));
         const blob = await new Promise<Blob>(resolve => canvas.toBlob(b => resolve(b!), 'image/png'));
         const label = SLIDE_TYPE_LABELS[slides[i]?.type] ?? '슬라이드';
         const num = String(i + 1).padStart(String(slideRefs.current.length).length < 2 ? 2 : String(slideRefs.current.length).length, '0');
@@ -93,9 +93,10 @@ export default function ExportPage({ params }: { params: Promise<{ id: string }>
   };
 
   // Tailwind 기본값(img를 block으로)이 html2canvas의 글자 높이 측정용 img에도 걸려 저장된 글자가 아래로 밀린다.
-  // 측정용 img만 되돌려 네모·빈칸 줄과 글자가 어긋나지 않게 한다. A유형·내신용 저장 결과는 바꾸지 않는다.
-  const withTextFix = async <T,>(run: () => Promise<T>): Promise<T> => {
-    if (project?.contiType !== REGULAR_B) return run();
+  // 측정용 img만 되돌려 네모·빈칸 줄과 글자가 어긋나지 않게 한다. A유형 지문·내신용 저장 결과는 바꾸지 않는다.
+  const withTextFix = async <T,>(slide: SlideItem, run: () => Promise<T>): Promise<T> => {
+    const isNewLayout = project?.contiType === REGULAR_B || !!slide.data.lecture || slide.data.variant === 'board';
+    if (!isNewLayout) return run();
     const style = document.createElement('style');
     style.textContent = 'body > div[style*="visibility: hidden"] > img { display: inline !important; }';
     document.head.appendChild(style);
@@ -113,7 +114,7 @@ export default function ExportPage({ params }: { params: Promise<{ id: string }>
         const el = slideRefs.current[i];
         if (!el || slides[i].type === 'interactive-answer') continue;
         const isBoard = slides[i].type.startsWith('board-');
-        const canvas = await withTextFix(() => html2canvas(el, { scale: isBoard ? 3 : 2, useCORS: true, backgroundColor: null }));
+        const canvas = await withTextFix(slides[i], () => html2canvas(el, { scale: isBoard || slides[i].type === 'common-qa' ? 3 : 2, useCORS: true, backgroundColor: null }));
         const blob = await new Promise<Blob>(resolve => canvas.toBlob(b => resolve(b!), 'image/png'));
         const wide = canvas.width > canvas.height;
         images.push({

@@ -99,10 +99,10 @@ export default function NewProjectPage() {
           </div>
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className={labelCls}>반 이름 (선택)</label>
+              <label className={labelCls}>강의명 (선택)</label>
               <input
                 type="text"
-                placeholder="예: A반"
+                placeholder="비우면 콘티 이름 사용"
                 value={form.className}
                 onChange={e => setForm(f => ({ ...f, className: e.target.value }))}
                 className={inputCls}
@@ -110,10 +110,10 @@ export default function NewProjectPage() {
               />
             </div>
             <div>
-              <label className={labelCls}>수업 요일 (선택)</label>
+              <label className={labelCls}>강의시간 (선택)</label>
               <input
                 type="text"
-                placeholder="예: 월수금"
+                placeholder="예: 목요일(7시~10시)"
                 value={form.classDay}
                 onChange={e => setForm(f => ({ ...f, classDay: e.target.value }))}
                 className={inputCls}

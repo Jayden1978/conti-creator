@@ -2,6 +2,7 @@ import type { SlideItem } from '@/lib/types';
 import BgRemovedImage from './BgRemovedImage';
 import FunCover from './FunCover';
 import BoardSlide from './BoardSlide';
+import { LectureCover, TitleBoard } from './LectureSlides';
 
 interface SlideRendererProps {
   slide: SlideItem;
@@ -127,6 +128,9 @@ export default function SlideRenderer({ slide, scale = 1, contiType }: SlideRend
   };
 
   /* ── COVER (가로형 1080×600) — PNG 한 장으로 올라가는 꾸민 표지, 반명·요일은 넣지 않는다 ── */
+  if (data.lecture) return <LectureCover data={data} baseStyle={baseStyle} />;
+  if (type === 'common-qa' && data.variant === 'board') return <TitleBoard data={data} baseStyle={baseStyle} problem />;
+  if (type === 'feedback' && data.variant === 'board' && data.title === '학습 피드백') return <TitleBoard data={data} baseStyle={baseStyle} />;
   if (type === 'cover') {
     return (
       <FunCover

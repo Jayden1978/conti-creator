@@ -1,7 +1,9 @@
 'use client';
 
 import { useState, useRef, useEffect, useCallback } from 'react';
-import SlideRenderer from './SlideRenderer';
+import SlideRenderer, { COVER_W, COVER_H } from './SlideRenderer';
+import LectureForm from './LectureForm';
+import { isFormSlide } from '@/lib/lecture';
 import { BOARD_W, BOARD_H } from './BoardSlide';
 import type { SlideItem } from '@/lib/types';
 
@@ -28,14 +30,14 @@ export default function SlideEditModal({ slide, onClose, onUpdated }: SlideEditM
   const [loading, setLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const isCover = currentSlide.type === 'cover';
+  const isCover = ['cover', 'feedback', 'common-qa'].includes(currentSlide.type);
   const isPassage = currentSlide.type === 'passage';
 
   const isBoard = currentSlide.type === 'board-passage' || currentSlide.type === 'board-questions';
 
-  const PREVIEW_W = isBoard ? BOARD_W : isCover ? 840 : 600;
-  const PREVIEW_H = isBoard ? BOARD_H : isCover ? 600 : isPassage ? 1120 : 840;
-  const MAX_W = isBoard ? 380 : 480;
+  const PREVIEW_W = isBoard ? BOARD_W : isCover ? COVER_W : 600;
+  const PREVIEW_H = isBoard ? BOARD_H : isCover ? COVER_H : isPassage ? 1120 : 840;
+  const MAX_W = isBoard || isCover ? 380 : 480;
   const scale = Math.min(MAX_W / PREVIEW_W, 320 / PREVIEW_H);
 
   useEffect(() => {
@@ -156,7 +158,14 @@ export default function SlideEditModal({ slide, onClose, onUpdated }: SlideEditM
           </div>
         </div>
 
-        {/* ── 오른쪽: 채팅 ── */}
+        {/* ── 오른쪽: 표지·공통문제는 입력칸, 나머지는 채팅 ── */}
+        {isFormSlide(currentSlide) ? (
+          <LectureForm
+            slide={currentSlide}
+            onChange={(data) => setCurrentSlide((s) => ({ ...s, data }))}
+            onSaved={(s) => { setCurrentSlide(s); onUpdated(s); }}
+          />
+        ) : (
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
           {/* 헤더 */}
           <div style={{ padding: '16px 20px', borderBottom: '1px solid #2a2a2a', display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -275,6 +284,7 @@ export default function SlideEditModal({ slide, onClose, onUpdated }: SlideEditM
             </div>
           </div>
         </div>
+        )}
       </div>
 
       <style>{`

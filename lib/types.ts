@@ -7,7 +7,18 @@ export interface ChainQuestionItem {
   fix?: string;
 }
 
+/** 정규 콘티 표지에 적는 강의 안내 */
+export interface LectureInfo {
+  name: string; time: string; goal: string; material: string; homework: string;
+  notice: string; reminder: string; slogan: string; profile: string;
+}
+
 export interface SlideData {
+  lecture?: LectureInfo;
+  /** 'board': 제목만 두고 나머지는 판서 공간으로 비운 장 */
+  variant?: string;
+  /** 공통문제 풀이에 넣은 문제 사진 (data URL) */
+  problemImages?: string[];
   title?: string;
   subtitle?: string;
   content?: string;
