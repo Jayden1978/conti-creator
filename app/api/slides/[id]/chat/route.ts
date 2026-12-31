@@ -15,6 +15,8 @@ const FIELD_LABELS: Record<string, string> = {
   questions: '문제',
   mainQuestion: '주요 질문',
   subQuestions: '세부 질문',
+  interactiveQuestions: '질문·모범답안',
+  connectors: '연결어',
 };
 
 function truncate(s: string, n = 50) {
@@ -106,6 +108,20 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       where: { id },
       data: { data: JSON.stringify(newData) },
     });
+
+    // 정규 B유형: 질문 칠판과 바로 뒤 모범답안은 같은 질문을 쓰므로 한쪽을 고치면 다른 쪽도 맞춘다
+    if (changedKeys.includes('interactiveQuestions')) {
+      const pair = slide.type === 'board-questions'
+        ? { order: slide.order + 1, type: 'interactive-answer' }
+        : slide.type === 'interactive-answer' ? { order: slide.order - 1, type: 'board-questions' } : null;
+      const other = pair && await prisma.slide.findFirst({ where: { projectId: slide.projectId, ...pair } });
+      if (other) {
+        await prisma.slide.update({
+          where: { id: other.id },
+          data: { data: JSON.stringify({ ...JSON.parse(other.data), interactiveQuestions: newData.interactiveQuestions }) },
+        });
+      }
+    }
 
     const diffLines = changedKeys.map((k) => describeChange(k, (slideData as any)[k], updates[k]));
     const reply = [parsed.summary, ...diffLines].filter(Boolean).join('\n');

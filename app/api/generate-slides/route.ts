@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { generateSlides, generateVocabAndOXSlides, generateGrammarSlides, generateGrammarChainSlide, generateReadingActivitySlide, generateLineEnglishSlides, generateInteractiveAct } from '@/lib/claude';
+import { emptyBoardQuestions } from '@/lib/boardQuestions';
+import { REGULAR_B } from '@/lib/contiType';
 import type { SlideItem } from '@/lib/types';
 
 const isGrammarJudgePassage = (questionType: string | undefined) => /어법성|어법 판단|어법상/i.test(questionType || '');
@@ -84,8 +86,25 @@ export async function POST(req: Request) {
         },
         approved: false,
       });
+    } else if (project.contiType === REGULAR_B) {
+      // 정규 B유형: 표지 → Micro Feedback → 학습목표 → 지문마다 [문제 칠판 → 질문 칠판 → 모범답안(교사용)]
+      allSlides = [
+        ...baseSlides.filter(s => s.type === 'cover'),
+        {
+          id: 'micro-feedback-board', projectId: '', order: 0,
+          type: 'feedback', layout: 'title-content',
+          data: { title: 'Micro Feedback', variant: 'board' } as SlideItem['data'],
+          approved: false,
+        },
+        ...baseSlides.filter(s => s.type === 'objectives'),
+      ];
+      for (let i = 0; i < passageSlides.length; i++) {
+        const board: SlideItem = { ...passageSlides[i], type: 'board-passage' };
+        // 질문은 /api/generate-slides/board 가 지문마다 따로 채운다 (한 번에 만들면 서버 시간 제한을 넘는다)
+        allSlides.push(board, ...emptyBoardQuestions(board.data, i + 1));
+      }
     } else {
-      // 정규수업용: 문제 원형 그대로(발문·지문·각주·선택지 + Step 1 풀어보기)
+      // 정규 A유형: 문제 원형 그대로(발문·지문·각주·선택지 + Step 1 풀어보기)
       //   → Step 2 Interactive Act(독해: 해석·내용·숨은 의미 / 어법: 번호별 출제 의도) → 모범답안
       allSlides = [];
       const nonPassageSlides = baseSlides.filter(s => s.type !== 'passage');

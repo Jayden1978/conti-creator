@@ -2,16 +2,27 @@
 
 import { useState } from 'react';
 import SlideRenderer, { COVER_W, COVER_H, SLIDE_W, SLIDE_H, PASSAGE_W, PASSAGE_H, NAESHIN_W, NAESHIN_H } from '@/components/SlideRenderer';
+import { BOARD_W, BOARD_H } from '@/components/BoardSlide';
 import SlideApproveToggle from './SlideApproveToggle';
 import SlideEditModal from '@/components/SlideEditModal';
+import { fillBoardQuestions, isEmptyBoard } from '@/lib/fillBoardQuestions';
 import type { SlideItem } from '@/lib/types';
 
 const THUMB_W = 220;
 
 function thumbScale(slide: SlideItem, contiType: string): { scale: number; w: number; h: number } {
+  if (slide.type === 'board-passage' || slide.type === 'board-questions') {
+    const scale = THUMB_W / BOARD_W;
+    return { scale, w: THUMB_W, h: Math.round(BOARD_H * scale) };
+  }
   const isPassage = slide.type === 'passage';
   const isCover = slide.type === 'cover';
   const isWide = ['feedback', 'assignment-feedback', 'common-qa', 'objectives', 'summary', 'micro-feedback'].includes(slide.type);
+  // Step 질문·모범답안 장은 지문 장과 같은 폭으로 그려진다
+  if (slide.type === 'interactive-act' || slide.type === 'interactive-answer') {
+    const scale = THUMB_W / PASSAGE_W;
+    return { scale, w: THUMB_W, h: Math.round(PASSAGE_H * scale) };
+  }
   const isNaeshinPassage = isPassage && contiType === '내신대비용';
   const isRegularPassage = isPassage && !isNaeshinPassage;
 
@@ -26,6 +37,23 @@ export default function SlidesGrid({ slides: initialSlides, contiType, projectId
   const [preview, setPreview] = useState<SlideItem | null>(null);
   const [editing, setEditing] = useState<SlideItem | null>(null);
   const [regenerating, setRegenerating] = useState(false);
+  const [progress, setProgress] = useState('');
+
+  // 정규 B유형: 질문 칠판을 지문마다 하나씩 채운다
+  const fillQuestions = async (list: SlideItem[]) => {
+    const failed = await fillBoardQuestions(
+      list,
+      (done, total) => setProgress(`질문 만드는 중 ${done}/${total}`),
+      (updated) => setSlides(prev => prev.map(s => updated.find(u => u.id === s.id) ?? s))
+    );
+    setProgress('');
+    if (failed) alert(`지문 ${failed}개의 질문을 만들지 못했습니다. 잠시 뒤 ‘빠진 질문 채우기’를 눌러 주세요.`);
+  };
+
+  const handleFill = async () => {
+    setRegenerating(true);
+    try { await fillQuestions(slides); } finally { setRegenerating(false); setProgress(''); }
+  };
 
   const handleRegenerate = async () => {
     if (!confirm('슬라이드를 다시 생성하시겠습니까? 현재 슬라이드는 삭제됩니다.')) return;
@@ -37,8 +65,11 @@ export default function SlidesGrid({ slides: initialSlides, contiType, projectId
         body: JSON.stringify({ projectId }),
       });
       const data = await res.json();
+      if (data.error) throw new Error(data.error);
       if (data.slides) {
-        setSlides(data.slides.map((s: any) => ({ ...s, data: typeof s.data === 'string' ? JSON.parse(s.data) : s.data })));
+        const next: SlideItem[] = data.slides.map((s: any) => ({ ...s, data: typeof s.data === 'string' ? JSON.parse(s.data) : s.data }));
+        setSlides(next);
+        await fillQuestions(next);
       }
     } catch (e) {
       alert('오류가 발생했습니다: ' + e);
@@ -54,14 +85,23 @@ export default function SlidesGrid({ slides: initialSlides, contiType, projectId
 
   return (
     <div>
-      <div className="flex justify-end mb-4">
+      <div className="flex justify-end gap-3 mb-4">
+        {!regenerating && slides.some(isEmptyBoard) && (
+          <button
+            onClick={handleFill}
+            className="text-sm px-4 py-2 rounded-lg text-white hover:opacity-90 transition"
+            style={{ background: '#16a34a' }}
+          >
+            빠진 질문 채우기
+          </button>
+        )}
         <button
           onClick={handleRegenerate}
           disabled={regenerating}
           className="text-sm px-4 py-2 rounded-lg text-white disabled:opacity-50 hover:opacity-90 transition"
           style={{ background: '#F97316' }}
         >
-          {regenerating ? '재생성 중...' : '슬라이드 재생성'}
+          {regenerating ? progress || '재생성 중...' : '슬라이드 재생성'}
         </button>
       </div>
       <div className="flex flex-wrap gap-6 justify-start">
@@ -75,7 +115,7 @@ export default function SlidesGrid({ slides: initialSlides, contiType, projectId
                   onClick={() => setPreview(slide)}
                   className="rounded-lg overflow-hidden border-2 border-gray-700 hover:border-blue-400 transition shadow w-full h-full"
                 >
-                  <div style={{ transform: `scale(${scale})`, transformOrigin: 'top left', width: w / scale, height: h / scale }}>
+                  <div className="text-left" style={{ transform: `scale(${scale})`, transformOrigin: 'top left', width: w / scale, height: h / scale }}>
                     <SlideRenderer slide={slide} contiType={contiType} />
                   </div>
                 </button>

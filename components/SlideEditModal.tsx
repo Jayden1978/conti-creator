@@ -2,6 +2,7 @@
 
 import { useState, useRef, useEffect, useCallback } from 'react';
 import SlideRenderer from './SlideRenderer';
+import { BOARD_W, BOARD_H } from './BoardSlide';
 import type { SlideItem } from '@/lib/types';
 
 interface Message {
@@ -30,9 +31,11 @@ export default function SlideEditModal({ slide, onClose, onUpdated }: SlideEditM
   const isCover = currentSlide.type === 'cover';
   const isPassage = currentSlide.type === 'passage';
 
-  const PREVIEW_W = isCover ? 840 : 600;
-  const PREVIEW_H = isCover ? 600 : isPassage ? 1120 : 840;
-  const MAX_W = 480;
+  const isBoard = currentSlide.type === 'board-passage' || currentSlide.type === 'board-questions';
+
+  const PREVIEW_W = isBoard ? BOARD_W : isCover ? 840 : 600;
+  const PREVIEW_H = isBoard ? BOARD_H : isCover ? 600 : isPassage ? 1120 : 840;
+  const MAX_W = isBoard ? 380 : 480;
   const scale = Math.min(MAX_W / PREVIEW_W, 320 / PREVIEW_H);
 
   useEffect(() => {

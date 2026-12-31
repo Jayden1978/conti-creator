@@ -13,8 +13,8 @@ const FALLBACK_MODEL = 'qwen/qwen3.8-27b';
 // 슬라이드별 구조화 JSON 생성(어휘/퀴즈/꼬리질문 등) 전용 — 도구 호출을 하지 않는 순수
 // reasoning 모델이라 출력이 안정적이다. TPM 한도는 8,000으로 더 적지만 프롬프트가
 // 작아서(장당 한 번 호출) 충분하다.
-const STRUCTURED_MODEL = 'openai/gpt-oss-120b';
-const STRUCTURED_FALLBACK_MODEL = 'qwen/qwen3.8-27b';
+export const STRUCTURED_MODEL = 'openai/gpt-oss-120b';
+export const STRUCTURED_FALLBACK_MODEL = 'qwen/qwen3.8-27b';
 const VISION_MODEL = 'qwen/qwen3.8-27b';
 
 /**
@@ -344,7 +344,7 @@ function readChoices(lines: string[], fromLine: number): string[] {
 // 분석 모델이 자료에 없는 지문을 기억으로 지어내 붙이는 일이 있다(어법 4지문 PDF에 30~32번 지문 12개를 추가).
 // 지문의 첫 단어들이 원문 어디에도 없으면 그 지문 블록을 통째로 뺀다.
 function dropInventedPassages(analysis: string, toks: SrcToken[]): string {
-  const header = /(?:^|\n)[ \t]*(?:={2,}|#{1,3}|\d+\.)?[ \t]*\**PASSAGE\s*\[?\d+\]?\s*:/gi;
+  const header = /(?:^|\n)(?:[ \t=#*]|\d+\.)*PASSAGE\s*\[?\d+\]?\s*:/gi;
   const starts = [...analysis.matchAll(header)].map((m) => m.index!);
   if (starts.length === 0) return analysis;
   // 마지막 지문 블록 뒤의 "5. Grammar Points" 등은 남긴다
@@ -687,11 +687,13 @@ Please extract and provide:
 
 
 export async function analyzeTextContent(text: string): Promise<string> {
-  return groqChat(
+  const result = await groqChat(
     [{ role: 'user', content: `${ANALYSIS_PROMPT}\n\n--- 텍스트 ---\n${text}` }],
     8000,
     'You are an expert at extracting content from English lesson materials. Your most critical job is to copy ALL reading passages EXACTLY as written. Never summarize. Never ask a clarifying question or refuse — always attempt extraction with whatever is given and mark missing fields as not provided.'
   );
+  // PDF와 똑같이, AI가 줄이거나 빠뜨린 부분(순서 배열의 (A)(B)(C) 등)을 붙여 넣은 원문에서 되살린다
+  return restorePassagesFromSource(appendMissingChainPassages(result, findCircleChainPassages(text)), text);
 }
 
 export async function analyzeLessonMaterial(
@@ -968,7 +970,7 @@ function splitChoices(raw: string): string[] {
 function cleanPlaceholder(raw: string): string {
   const t = raw.trim().replace(/^\*+|\*+$/g, '').trim();
   if (!t) return '';
-  if (/not provided|not specified|not given|none provided|^none$|없음|해당\s*없음/i.test(t)) return '';
+  if (/not provided|not specified|not given|not applicable|none provided|^none\.?$|^n\/?a\.?$|없음|해당\s*없음/i.test(t)) return '';
   return t;
 }
 
@@ -988,7 +990,7 @@ function parsePassagesFromAnalysis(analysis: string): Array<{
   // PASSAGE 머리줄로 나눈다. 비전 분석은 이미지마다 따로 돌아 머리줄 모양이 제각각이다
   // ("=== PASSAGE 1:", "### PASSAGE 1:", "4. PASSAGE 1:", "PASSAGE [1]:") — 한 가지 모양만 골라
   // 나누면 다른 모양의 지문이 앞 지문 블록에 묻혀 통째로 빠진다. "PASSAGE TEXT"는 숫자가 없어 제외된다.
-  const headerPattern = /(?:^|\n)[ \t]*(?:={2,}|#{1,3}|\d+\.)?[ \t]*\**PASSAGE\s*\[?\d+\]?\s*:/gi;
+  const headerPattern = /(?:^|\n)(?:[ \t=#*]|\d+\.)*PASSAGE\s*\[?\d+\]?\s*:/gi;
   let blocks: string[] = analysis.split(headerPattern).slice(1);
 
   // 블록 끝에 붙은 다음 섹션(5. Grammar Points, 6. Exercise Types, 다음 이미지의 1. Grade/Level …)을 잘라낸다.
@@ -1045,7 +1047,7 @@ function parsePassagesFromAnalysis(analysis: string): Array<{
 
     // UNDERLINED TEXT 추출
     const underlinedMatch = block.match(/UNDERLINED TEXT\**\s*[:\-–—]?\s*([^\n]*)/i);
-    const underlinedText = underlinedMatch ? cleanPlaceholder(underlinedMatch[1].replace(/^\[|\]$/g, '')) : '';
+    let underlinedText = underlinedMatch ? cleanPlaceholder(underlinedMatch[1].replace(/^\[|\]$/g, '')) : '';
 
     // GIVEN SENTENCE 추출 (문장삽입)
     const givenMatch = block.match(/GIVEN SENTENCE\**\s*[:\-–—]?\s*([^\n]*)/i);
@@ -1057,6 +1059,14 @@ function parsePassagesFromAnalysis(analysis: string): Array<{
     qType = inferQuestionType(qNum, qType, rawStem, rawText);
     rawText = restoreBlank(rawText, qType);
     const stem = fixStem(rawStem, qType);
+
+    // 함의: 모델이 밑줄 표현을 빠뜨려도 발문("밑줄 친 …가 다음 글에서")에 적혀 있으면 거기서 읽는다
+    if (!underlinedText && /함의|함축/.test(qType)) {
+      const inStem = rawStem.match(/밑줄\s*친\s+(.+?)(?:이|가)\s*(?:다음\s*글|의미)/)?.[1]?.replace(/^["“'‘]|["”'’]$/g, '').trim() ?? '';
+      const loose = (v: string) => v.replace(/[‘’]/g, "'").replace(/[“”]/g, '"');
+      const at = inStem.length > 2 ? loose(rawText).indexOf(loose(inStem)) : -1;
+      if (at >= 0) underlinedText = rawText.slice(at, at + inStem.length);
+    }
 
     // 각주(FOOTNOTES) — "*verbatim: 글자 그대로" 같은 지문 아래 주석
     const footMatch = block.match(/FOOTNOTES\**\s*:?\s*([\s\S]*?)(?=\n\s*\*{0,2}(?:UNDERLINED TEXT|GIVEN SENTENCE|CHOICES)\b|={3,}|#{2,}|$)/i);
@@ -1824,7 +1834,7 @@ RULES:
 export const isGrammarQuestionType = (questionType: string | undefined) =>
   /어법/.test(questionType || '') && !/어휘/.test(questionType || '');
 
-function parseJsonLoose(text: string): any | null {
+export function parseJsonLoose(text: string): any | null {
   let jsonStr = text;
   const cb = text.match(/```(?:json)?\s*([\s\S]*?)```/);
   if (cb) jsonStr = cb[1];
@@ -1833,7 +1843,7 @@ function parseJsonLoose(text: string): any | null {
 }
 
 // 지문에 실제로 들어 있는 구절만 표시에 쓴다 (모델이 살짝 바꿔 쓴 경우 버림)
-function exactIn(text: string, phrase: unknown): string {
+export function exactIn(text: string, phrase: unknown): string {
   if (typeof phrase !== 'string') return '';
   const p = phrase.trim().replace(/^["'“”]+|["'“”]+$/g, '').trim();
   if (p.length < 3) return '';

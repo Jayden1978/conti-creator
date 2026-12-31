@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { CONTI_TYPES, REGULAR_A } from '@/lib/contiType';
 
 export default function NewProjectPage() {
   const router = useRouter();
@@ -9,7 +10,7 @@ export default function NewProjectPage() {
     name: '',
     grade: '고2',
     topic: '',
-    contiType: '정규수업용',
+    contiType: REGULAR_A,
     className: '',
     classDay: '',
   });
@@ -80,17 +81,18 @@ export default function NewProjectPage() {
           </div>
           <div>
             <label className={labelCls}>콘티 유형</label>
-            <div className="flex gap-6">
-              {['정규수업용', '내신대비용'].map(t => (
-                <label key={t} className="flex items-center gap-2 cursor-pointer">
+            <div className="flex flex-col gap-2">
+              {CONTI_TYPES.map(t => (
+                <label key={t.value} className="flex items-center gap-2 cursor-pointer">
                   <input
                     type="radio"
                     name="contiType"
-                    value={t}
-                    checked={form.contiType === t}
+                    value={t.value}
+                    checked={form.contiType === t.value}
                     onChange={e => setForm(f => ({ ...f, contiType: e.target.value }))}
                   />
-                  <span className="text-sm text-gray-200">{t}</span>
+                  <span className="text-sm text-gray-200">{t.label}</span>
+                  <span className="text-xs text-gray-500">{t.desc}</span>
                 </label>
               ))}
             </div>

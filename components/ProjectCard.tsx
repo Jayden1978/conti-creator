@@ -1,5 +1,6 @@
 'use client';
 
+import { contiTypeLabel } from '@/lib/contiType';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, useRef, useEffect } from 'react';
@@ -130,7 +131,7 @@ export default function ProjectCard({ project }: ProjectCardProps) {
                     color: (project as any).contiType === '내신대비용' ? '#a855f7' : '#3b82f6',
                   }}
                 >
-                  {(project as any).contiType}
+                  {contiTypeLabel((project as any).contiType)}
                 </span>
               )}
             </div>

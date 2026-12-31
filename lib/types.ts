@@ -30,6 +30,10 @@ export interface SlideData {
   /** 정규수업용 Step 2 Interactive Act 질문·모범답안 */
   interactiveQuestions?: { question: string; answer: string; emphasis?: boolean }[];
   interactiveKind?: 'reading' | 'grammar';
+  /** 정규 B유형 질문 장: 지문을 다시 보여 주며 네모 칠 연결어 (순서 배열) */
+  connectors?: string[];
+  /** 모범답안 장에 띄울 확인 안내 (AI 풀이가 엇갈린 경우 등) */
+  answerWarning?: string;
   correctChoice?: string;
   choices?: string[];
   questions?: { number: number; question: string; options?: string[]; answer?: string }[];
@@ -63,7 +67,7 @@ export interface SlideItem {
   id: string;
   projectId: string;
   order: number;
-  type: 'cover' | 'feedback' | 'assignment-feedback' | 'common-qa' | 'objectives' | 'vocabulary' | 'passage' | 'grammar' | 'exercise' | 'ox-quiz' | 'ox-answer' | 'grammar-quiz' | 'grammar-answer' | 'grammar-chain' | 'summary' | 'micro-feedback' | 'reading-activity' | 'reading-answer' | 'line-english' | 'line-english-tail' | 'interactive-act' | 'interactive-answer' | 'custom';
+  type: 'cover' | 'feedback' | 'assignment-feedback' | 'common-qa' | 'objectives' | 'vocabulary' | 'passage' | 'grammar' | 'exercise' | 'ox-quiz' | 'ox-answer' | 'grammar-quiz' | 'grammar-answer' | 'grammar-chain' | 'summary' | 'micro-feedback' | 'reading-activity' | 'reading-answer' | 'line-english' | 'line-english-tail' | 'interactive-act' | 'interactive-answer' | 'board-passage' | 'board-questions' | 'custom';
   layout: 'title-only' | 'title-content' | 'two-column' | 'list' | 'card-grid' | 'passage' | 'exercise';
   data: SlideData;
   approved: boolean;

@@ -1,5 +1,7 @@
 'use client';
 
+import { contiTypeLabel } from '@/lib/contiType';
+import { fillBoardQuestions } from '@/lib/fillBoardQuestions';
 import { useState, useEffect, use, useRef, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import StepProgress from '@/components/StepProgress';
@@ -11,6 +13,7 @@ export default function AnalyzePage({ params }: { params: Promise<{ id: string }
   const [fileData, setFileData] = useState<{ type: 'image' | 'pdf'; base64: string; mediaType: string } | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const [progress, setProgress] = useState('');
   const [analysisResult, setAnalysisResult] = useState('');
   const [project, setProject] = useState<{ name: string; grade: string; topic: string; contiType: string } | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -103,6 +106,8 @@ export default function AnalyzePage({ params }: { params: Promise<{ id: string }
       });
       const data = await res.json();
       if (data.error) throw new Error(data.error);
+      const failed = await fillBoardQuestions(data.slides ?? [], (done, total) => setProgress(`질문 만드는 중 ${done}/${total}`));
+      if (failed) alert(`지문 ${failed}개의 질문을 만들지 못했습니다. 슬라이드 화면에서 ‘빠진 질문 채우기’를 눌러 주세요.`);
       router.push(`/projects/${id}/slides`);
     } catch (err) {
       alert('슬라이드 생성 중 오류가 발생했습니다: ' + err);
@@ -120,7 +125,7 @@ export default function AnalyzePage({ params }: { params: Promise<{ id: string }
         {project && (
           <div className="mb-4">
             <h1 className="text-2xl font-bold text-white">{project.name}</h1>
-            <p className="text-gray-400 text-sm">{project.grade} · {project.topic} · {project.contiType}</p>
+            <p className="text-gray-400 text-sm">{project.grade} · {project.topic} · {contiTypeLabel(project.contiType)}</p>
           </div>
         )}
 
@@ -205,7 +210,7 @@ export default function AnalyzePage({ params }: { params: Promise<{ id: string }
               className="mt-4 text-white px-6 py-2.5 rounded-lg font-medium transition disabled:opacity-40 hover:opacity-90"
               style={{ background: '#22c55e' }}
             >
-              {generating ? '슬라이드 생성 중...' : '슬라이드 생성'}
+              {generating ? progress || '슬라이드 생성 중...' : '슬라이드 생성'}
             </button>
           </div>
         )}

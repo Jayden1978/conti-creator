@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/prisma';
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
+import { contiTypeLabel } from '@/lib/contiType';
 import SlidesGrid from './SlidesGrid';
 import StepProgress from '@/components/StepProgress';
 import type { SlideItem } from '@/lib/types';
@@ -27,7 +28,7 @@ export default async function SlidesPage({ params }: { params: Promise<{ id: str
         <div className="flex items-center justify-between mb-6">
           <div>
             <h1 className="text-2xl font-bold text-white">{project.name}</h1>
-            <p className="text-gray-400 text-sm">{project.grade} · {project.topic} · {project.contiType} · 슬라이드 {slides.length}장</p>
+            <p className="text-gray-400 text-sm">{project.grade} · {project.topic} · {contiTypeLabel(project.contiType)} · 슬라이드 {slides.length}장</p>
           </div>
           <div className="flex gap-3">
             <Link

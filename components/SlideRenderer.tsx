@@ -1,6 +1,7 @@
 import type { SlideItem } from '@/lib/types';
 import BgRemovedImage from './BgRemovedImage';
 import FunCover from './FunCover';
+import BoardSlide from './BoardSlide';
 
 interface SlideRendererProps {
   slide: SlideItem;
@@ -41,6 +42,9 @@ function safeItems(items: any): string[] {
 }
 
 export default function SlideRenderer({ slide, scale = 1, contiType }: SlideRendererProps) {
+  if (slide.type === 'board-passage' || slide.type === 'board-questions') {
+    return <BoardSlide slide={slide} scale={scale} />;
+  }
   const isNaeshin = contiType === '내신대비용';
   const { type, data } = slide;
   const isCover = type === 'cover';
@@ -871,8 +875,9 @@ export default function SlideRenderer({ slide, scale = 1, contiType }: SlideRend
   /* ── 정규수업 Step 2 모범답안 (교사용) ── */
   if (type === 'interactive-answer') {
     const correct = str((data as any).correctChoice ?? '');
+    const warning = str((data as any).answerWarning ?? '');
     return (
-      <div style={{ ...baseStyle, background: 'transparent' }}>
+      <div style={{ ...baseStyle, height: 'auto', minHeight: H, background: 'transparent' }}>
         <div style={{ height: 5, background: '#F97316' }} />
         <div style={{ padding: '22px 28px', boxSizing: 'border-box' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18 }}>
@@ -887,6 +892,7 @@ export default function SlideRenderer({ slide, scale = 1, contiType }: SlideRend
               </div>
             ))}
           </div>
+          {warning && <p style={{ fontSize: 13, color: '#F87171', fontWeight: 700, marginTop: 14 }}>⚠ {warning}</p>}
           <p style={{ fontSize: 11, color: '#777', marginTop: 14 }}>※ AI가 만든 답안이라 수업 전에 확인해 주세요.</p>
         </div>
       </div>
