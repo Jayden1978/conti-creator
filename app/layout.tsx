@@ -26,9 +26,6 @@ export default function RootLayout({
               <Link href="/" className="text-sm text-gray-400 hover:text-white transition-colors">
                 대시보드
               </Link>
-              <Link href="/meetings" className="text-sm text-gray-400 hover:text-white transition-colors">
-                회의록
-              </Link>
               <Link
                 href="/projects/new"
                 className="text-sm px-4 py-1.5 rounded-md font-medium transition-colors"
