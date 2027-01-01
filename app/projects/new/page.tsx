@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { CONTI_TYPES, REGULAR_A } from '@/lib/contiType';
+import { CONTI_TYPES, NAESHIN, REGULAR_A } from '@/lib/contiType';
 
 export default function NewProjectPage() {
   const router = useRouter();
@@ -13,6 +13,7 @@ export default function NewProjectPage() {
     contiType: REGULAR_A,
     className: '',
     classDay: '',
+    homework: '',
   });
   const [loading, setLoading] = useState(false);
 
@@ -121,6 +122,21 @@ export default function NewProjectPage() {
               />
             </div>
           </div>
+          {form.contiType !== NAESHIN && (
+            <div>
+              <label htmlFor="homework" className={labelCls}>과제구성</label>
+              <input
+                id="homework"
+                type="text"
+                placeholder="예: 고2 실전 모의고사 29번 문항 변형집"
+                value={form.homework}
+                onChange={e => setForm(f => ({ ...f, homework: e.target.value }))}
+                className={inputCls}
+                style={inputStyle}
+              />
+              <p className="text-xs text-gray-500 mt-1">비우면 같은 강의명의 지난 콘티에 적은 내용을 그대로 씁니다.</p>
+            </div>
+          )}
           <div className="flex gap-3 pt-2">
             <button
               type="button"

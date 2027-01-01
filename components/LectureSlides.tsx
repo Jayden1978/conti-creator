@@ -7,7 +7,7 @@ const YELLOW = '#F9BD10';
 function Row({ label, value, color = '#fff', h }: { label: string; value: string; color?: string; h: number }) {
   return (
     <div style={{ minHeight: h, fontSize: 21, lineHeight: 1.4, color, whiteSpace: 'pre-wrap', wordBreak: 'keep-all', overflowWrap: 'anywhere' }}>
-      {label} : {value}
+      {value.trim() && `${label} : ${value}`}
     </div>
   );
 }

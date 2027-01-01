@@ -3,7 +3,8 @@ import { prisma } from '@/lib/prisma';
 import { generateSlides, generateVocabAndOXSlides, generateGrammarSlides, generateGrammarChainSlide, generateReadingActivitySlide, generateLineEnglishSlides, generateInteractiveAct } from '@/lib/claude';
 import { emptyBoardQuestions } from '@/lib/boardQuestions';
 import { REGULAR_B } from '@/lib/contiType';
-import { newLectureInfo, openingSlides } from '@/lib/lecture';
+import { openingSlides } from '@/lib/lecture';
+import { draftLecture } from '@/lib/lectureDraft';
 import type { Project } from '@/app/generated/prisma/client';
 import type { SlideData, SlideItem } from '@/lib/types';
 
@@ -12,16 +13,11 @@ const isGrammarJudgePassage = (questionType: string | undefined) => /어법성|�
 // 표지 → 학습 피드백 → 공통문제 풀이. 재생성해도 직접 고친 표지와 넣어 둔 문제 사진은 남긴다
 async function opening(project: Project): Promise<SlideItem[]> {
   const parse = (s: { data: string } | null): SlideData => (s ? JSON.parse(s.data) : {});
-  const [cover, problem, lastCover] = await Promise.all([
+  const [cover, problem] = await Promise.all([
     prisma.slide.findFirst({ where: { projectId: project.id, type: 'cover' } }),
     prisma.slide.findFirst({ where: { projectId: project.id, type: 'common-qa' } }),
-    // 같은 이름(반)의 가장 최근 표지에서 시간·과제·공지를 이어받는다
-    prisma.slide.findFirst({
-      where: { type: 'cover', projectId: { not: project.id }, project: { name: project.name }, data: { contains: '"lecture":' } },
-      orderBy: { createdAt: 'desc' },
-    }),
   ]);
-  return openingSlides(parse(cover).lecture ?? newLectureInfo(project, parse(lastCover).lecture), parse(problem).problemImages);
+  return openingSlides(parse(cover).lecture ?? (await draftLecture(project)), parse(problem).problemImages);
 }
 
 export async function POST(req: Request) {
