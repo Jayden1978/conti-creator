@@ -55,8 +55,8 @@ async function groqVision(
         const status = e?.status ?? e?.error?.status;
         if (status === 429 && attempt < 3) {
           const msg = String(e?.error?.message || e?.message || '');
-          const waitMatch = msg.match(/try again in ([\d.]+)s/i);
-          const waitMs = waitMatch ? Math.ceil(parseFloat(waitMatch[1]) * 1000) + 500 : (attempt + 1) * 8000;
+          const waitMatch = msg.match(/try again in (?:(\d+)m)?([\d.]+)s/i);
+          const waitMs = waitMatch ? Math.min(65_000, Math.ceil((Number(waitMatch[1] ?? 0) * 60 + parseFloat(waitMatch[2])) * 1000) + 500) : (attempt + 1) * 8000;
           await new Promise((r) => setTimeout(r, waitMs));
           continue;
         }
@@ -109,8 +109,8 @@ export async function groqChat(
           const remainingReq = e?.headers?.get?.('x-ratelimit-remaining-requests');
           const msg = String(e?.error?.message || e?.message || '');
           if (remainingReq === '0' || /per day|\bTPD\b|\bRPD\b/i.test(msg)) break;
-          const waitMatch = msg.match(/try again in ([\d.]+)s/i);
-          const waitMs = waitMatch ? Math.ceil(parseFloat(waitMatch[1]) * 1000) + 500 : (attempt + 1) * 5000;
+          const waitMatch = msg.match(/try again in (?:(\d+)m)?([\d.]+)s/i);
+          const waitMs = waitMatch ? Math.min(65_000, Math.ceil((Number(waitMatch[1] ?? 0) * 60 + parseFloat(waitMatch[2])) * 1000) + 500) : (attempt + 1) * 5000;
           await new Promise(r => setTimeout(r, waitMs));
           continue;
         }
@@ -325,6 +325,19 @@ function passageEndLine(lines: string[], startLine: number): number {
   return lines.length;
 }
 
+// 배점([3점])과 줄 끝에 이어 붙은 각주("* gravy: 육즙 …")를 뗀다
+const stripPassageTail = (t: string) => t
+  .replace(/(^|\s)\*{1,3}\s*[A-Za-z][\w\s'’-]*[:：][^A-Za-z]*[가-힣][\s\S]*$/, '')
+  .replace(/\s*\[\s*\d(?:\.\d)?\s*점\s*\]/g, '')
+  .trim();
+
+// 지문 마지막 줄이 "… into nothingness. [3점]"이면 한글 때문에 지문 밖으로 밀려난다. 그 줄의 영어를 돌려준다
+function passageLastWords(line: string | undefined): string {
+  const l = (line ?? '').trim();
+  const tail = stripPassageTail(l);
+  return tail !== l && /[A-Za-z_]/.test(tail) && !HANGUL.test(tail) && !/^[①-⑤]/.test(tail) ? tail : '';
+}
+
 // 지문 바로 뒤의 줄머리 ①~⑤ 선택지를 원문 그대로 읽는다(선택지가 여러 줄로 감긴 경우 이어 붙인다)
 function readChoices(lines: string[], fromLine: number): string[] {
   const out: string[] = [];
@@ -383,8 +396,8 @@ function restorePassagesFromSource(analysis: string, source: string): string {
     // 시작 줄 안에서 지문 첫 단어 앞의 글자(번호·발문)는 버린다
     const firstWord = lines[startLine].split(/\s+/).findIndex((w) => wordKey(w) === toks[startTok].key);
     const firstLine = lines[startLine].trim().split(/\s+/).slice(Math.max(0, firstWord)).join(' ');
-    const restored = [firstLine, ...lines.slice(startLine + 1, endLine)]
-      .map((l) => l.trim()).filter(Boolean).join(' ')
+    const restored = stripPassageTail([firstLine, ...lines.slice(startLine + 1, endLine), passageLastWords(lines[endLine])]
+      .map((l) => l.trim()).filter(Boolean).join(' '))
       .replace(/(\w)- (\w)/g, '$1-$2')
       .replace(/\s+/g, ' ').trim();
     const restoredKeys = new Set(restored.split(/\s+/).map(wordKey).filter(Boolean));
@@ -437,16 +450,52 @@ function restoreFootnotesFromSource(analysis: string, source: string): string {
     for (let i = start; i < end; i++) {
       const l = lines[i].trim();
       if (i > start && /^\d{1,2}\s*[.)]\s*\S/.test(l)) break;
-      if (!/^\*{1,3}\s*[A-Za-z][^:：]*[:：]\s*\S/.test(l)) continue;
+      const note = l.match(/(?:^|\s)(\*{1,3}\s*[A-Za-z][\w\s'’-]*[:：]\s*\S.*)$/)?.[1];
+      if (!note) continue;
       // 다른 지문의 각주가 섞이지 않게, 뜻을 단 낱말이 이 지문에 있을 때만 넣는다
-      const head = l.match(/^\*+\s*([A-Za-z]+)/)![1].toLowerCase();
-      if (body.includes(head.slice(0, Math.max(3, head.length - 2)))) notes.push(l);
+      const head = note.match(/^\*+\s*([A-Za-z]+)/)![1].toLowerCase();
+      if (body.includes(head.slice(0, Math.max(3, head.length - 2)))) notes.push(note);
     }
     if (!notes.length) return block;
     const filled = `FOOTNOTES:\n${notes.join('\n')}\n`;
     const footRe = /\*{0,2}FOOTNOTES\**\s*:?[\s\S]*?(?=\n\s*\*{0,2}(?:UNDERLINED TEXT|GIVEN SENTENCE|CHOICES)\b|={3,}|#{2,}|$)/i;
     return footRe.test(block) ? block.replace(footRe, () => filled.trimEnd()) : `${block.trimEnd()}\n${filled}\n`;
   });
+}
+
+const BLANK = '____________';
+
+// 원본에 빈칸 표시가 아예 없는 빈칸 문제가 있다("Observation revealed that were the primary cause").
+// 선택지를 보고 빠진 자리를 찾아 빈칸을 넣고, 선생님이 확인하도록 표시를 남긴다.
+async function inferMissingBlanks(analysis: string): Promise<string> {
+  const blocks = analysis.split(/(?==== PASSAGE)/);
+  const parsed = blocks.map((b) => parsePassagesFromAnalysis(b)[0]);
+  return (await Promise.all(blocks.map(async (block, i) => {
+    const p = parsed[i];
+    if (!p || p.blankNote !== 'missing' || p.choices.length !== 5) return block;
+    const flat = p.text.replace(/\s+/g, ' ');
+    try {
+      const raw = await groqChat([{ role: 'user', content: `아래 영어 지문은 빈칸 문제인데 빈칸 표시가 지워졌다. 선택지가 들어가야 문장이 완성되는 자리, 곧 말이 빠져 문법이 어긋난 자리를 한 곳 찾아라.
+
+지문: ${flat}
+
+선택지:
+${p.choices.join('\n')}
+
+빠진 자리 바로 앞 낱말 4개와 바로 뒤 낱말 4개를 지문 글자 그대로 적는다. 문장 끝이면 after에 문장부호를 적는다.
+Return ONLY JSON: {"before":"...","after":"..."}` }], 1500, 'Return ONLY valid JSON.', { response_format: { type: 'json_object' } }, [STRUCTURED_MODEL, STRUCTURED_FALLBACK_MODEL]);
+      const j = parseJsonLoose(raw);
+      const before = String(j?.before ?? '').trim(), after = String(j?.after ?? '').trim();
+      const esc = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+      if (before.split(/\s+/).length < 2 || !after) return block;
+      const re = new RegExp(`(${esc(before)})(\\s*)(${esc(after)})`, 'g');
+      if ([...block.matchAll(re)].length !== 1) return block;
+      return block.replace(re, (_m, x: string, _s, y: string) => `${x} ${BLANK} ${y}`).replace(/(QUESTION STEM)/i, 'BLANK INFERRED: yes\n$1');
+    } catch (e) {
+      console.error('빈칸 자리 찾기 실패:', e);
+      return block;
+    }
+  }))).join('');
 }
 
 // ── 분석에서 빠진 지문 복구 ──
@@ -729,7 +778,7 @@ export async function analyzeTextContent(text: string): Promise<string> {
     'You are an expert at extracting content from English lesson materials. Your most critical job is to copy ALL reading passages EXACTLY as written. Never summarize. Never ask a clarifying question or refuse — always attempt extraction with whatever is given and mark missing fields as not provided.'
   );
   // PDF와 똑같이, AI가 줄이거나 빠뜨린 부분(순서 배열의 (A)(B)(C) 등)을 붙여 넣은 원문에서 되살린다
-  return restoreFootnotesFromSource(restorePassagesFromSource(appendMissingChainPassages(result, findCircleChainPassages(text)), text), text);
+  return inferMissingBlanks(restoreFootnotesFromSource(restorePassagesFromSource(appendMissingChainPassages(result, findCircleChainPassages(text)), text), text));
 }
 
 export async function analyzeLessonMaterial(
@@ -780,7 +829,7 @@ export async function analyzeLessonMaterial(
         promptText,
         'You are an expert at extracting content from English lesson material images and text. Copy ALL reading passages EXACTLY as written. Never summarize. Never ask a clarifying question or refuse — always attempt extraction with whatever is given and mark missing fields as not provided.'
       );
-      return texts.length ? restoreFootnotesFromSource(restorePassagesFromSource(visionResult, texts.join('\n')), texts.join('\n')) : visionResult;
+      return texts.length ? inferMissingBlanks(restoreFootnotesFromSource(restorePassagesFromSource(visionResult, texts.join('\n')), texts.join('\n'))) : visionResult;
     }
 
     const combined = texts.join('\n\n--- 다음 파일 ---\n\n');
@@ -793,7 +842,7 @@ export async function analyzeLessonMaterial(
       8000,
       'You are an expert at extracting content from English lesson materials. Your most critical job is to copy ALL reading passages EXACTLY as written. Never summarize. Never ask a clarifying question or refuse — always attempt extraction with whatever is given and mark missing fields as not provided.'
     );
-    return restoreFootnotesFromSource(restorePassagesFromSource(appendMissingChainPassages(result, chains), combined), combined);
+    return inferMissingBlanks(restoreFootnotesFromSource(restorePassagesFromSource(appendMissingChainPassages(result, chains), combined), combined));
   }
 
   /* ── 이미지 처리 (PDF 혼합 포함) ── */
@@ -1020,6 +1069,7 @@ function parsePassagesFromAnalysis(analysis: string): Array<{
   givenSentence: string;
   stem?: string;
   footnotes?: string[];
+  blankNote?: 'inferred' | 'missing';
 }> {
   const passages: ReturnType<typeof parsePassagesFromAnalysis> = [];
 
@@ -1095,6 +1145,7 @@ function parsePassagesFromAnalysis(analysis: string): Array<{
     qType = inferQuestionType(qNum, qType, rawStem, rawText);
     rawText = restoreBlank(rawText, qType);
     const stem = fixStem(rawStem, qType);
+    const blankNote = !/빈칸/.test(qType) ? undefined : /BLANK INFERRED: yes/.test(block) ? 'inferred' as const : /_{2,}/.test(rawText) ? undefined : 'missing' as const;
 
     // 함의: 모델이 밑줄 표현을 빠뜨려도 발문("밑줄 친 …가 다음 글에서")에 적혀 있으면 거기서 읽는다
     if (!underlinedText && /함의|함축/.test(qType)) {
@@ -1118,7 +1169,7 @@ function parsePassagesFromAnalysis(analysis: string): Array<{
     rawText = textLines.join('\n').trim();
 
     if (rawText) {
-      passages.push({ questionNumber: qNum, questionType: qType, text: rawText, choices, underlinedText, givenSentence, stem, footnotes });
+      passages.push({ questionNumber: qNum, questionType: qType, text: rawText, choices, underlinedText, givenSentence, stem, footnotes, blankNote });
     }
   }
   return passages;
@@ -1134,34 +1185,8 @@ export async function generateSlides(
     return generateNaeshinSlides(analysis, files);
   }
 
-  // ── 정규수업용: 지문은 분석 텍스트에서 파싱, AI는 커버/학습목표만 생성 ──
+  // ── 정규수업용: 분석 텍스트에서 지문 장만 만든다 (앞부분 세 장은 lib/lecture.ts) ──
   const parsedPassages = parsePassagesFromAnalysis(analysis);
-
-  // AI에게 커버 제목/학습목표만 요청 (토큰 절약)
-  const passageDigest = parsedPassages
-    .map((p, i) => `[${i + 1}] ${p.questionType || ''}: ${p.text.replace(/\s+/g, ' ').slice(0, 300)}`)
-    .join('\n');
-  const metaText = await groqChat(
-    [{ role: 'user', content: `아래는 오늘 수업 지문들이다. 이 지문들에 맞는 수업 표지와 학습목표를 JSON으로만 써라.
-{
-  "title": "수업 제목 (한국어, 지문 유형이 드러나게. 예시를 베끼지 말 것)",
-  "subtitle": "유형 · 지문 수 (예시를 베끼지 말 것)",
-  "objectives": ["학습목표 1", "학습목표 2", "학습목표 3", "학습목표 4"]
-}
-학습목표는 이 지문들에서 실제로 다루는 문법 포인트나 내용을 구체적으로 넣어 "~할 수 있다."로 끝낸다. "~을/를" 같은 빈칸 문구는 절대 쓰지 않는다.
-
-지문:
-${passageDigest || analysis.slice(0, 1500)}` }],
-    600,
-    'Return ONLY valid JSON, no markdown.',
-    undefined,
-    [STRUCTURED_MODEL, STRUCTURED_FALLBACK_MODEL]
-  );
-  let meta: any = { title: '영어 수업', subtitle: '', objectives: [] };
-  try {
-    const mi = metaText.indexOf('{');
-    if (mi >= 0) meta = JSON.parse(metaText.slice(mi));
-  } catch { /* 기본값 사용 */ }
 
   // ── 슬라이드 조립 (AI 없이) ──
   let idx = 0;
@@ -1170,13 +1195,6 @@ ${passageDigest || analysis.slice(0, 1500)}` }],
   });
 
   const slides: SlideItem[] = [];
-  slides.push(mk('cover', { title: meta.title || '영어 수업', subtitle: meta.subtitle || '' }));
-  slides.push(mk('feedback', { title: 'Micro Feedback', items: ['지난 시간에 배운 내용을 떠올려보세요.', '기억에 남는 단어나 표현이 있나요?', '오늘 수업에서 기대하는 것은 무엇인가요?'] }));
-  slides.push(mk('assignment-feedback', { title: '과제 피드백', items: ['지난 과제에서 많이 틀린 문제 유형은 무엇이었나요?', '어려웠던 어휘나 표현을 다시 확인해봅시다.', '모범 답안과 자신의 답을 비교해보세요.'] }));
-  slides.push(mk('common-qa', { title: '공통질문 풀이', items: ['이 지문에서 가장 어려운 문법 포인트는?', '주제문을 찾는 방법에 대해 질문이 있나요?', '어휘 중 뜻이 헷갈리는 단어가 있었나요?'] }));
-  if (Array.isArray(meta.objectives)) meta.objectives = meta.objectives.filter((o: any) => typeof o === 'string' && !/~을\/를|학습목표\s*\d/.test(o));
-  slides.push(mk('objectives', { title: '학습 목표', items: meta.objectives?.length ? meta.objectives : ['지문을 정확히 이해할 수 있다.', '핵심 어휘를 파악할 수 있다.', '글의 논리적 흐름을 파악할 수 있다.'] }));
-
   for (const p of parsedPassages) {
     const qLabel = p.questionNumber ? `${p.questionNumber}번` : 'PASSAGE';
     const typeLabel = p.questionType ? ` — ${p.questionType}` : '';
@@ -1184,13 +1202,10 @@ ${passageDigest || analysis.slice(0, 1500)}` }],
     const underlined = p.givenSentence || p.underlinedText;
     slides.push(mk('passage', {
       title: `${qLabel}${typeLabel}`,
-      passage: { text: p.text, questionNumber: p.questionNumber, questionType: p.questionType, underlinedText: underlined, stem: p.stem || undefined, footnotes: p.footnotes?.length ? p.footnotes : undefined },
+      passage: { text: p.text, questionNumber: p.questionNumber, questionType: p.questionType, underlinedText: underlined, stem: p.stem || undefined, footnotes: p.footnotes?.length ? p.footnotes : undefined, blankNote: p.blankNote },
       choices: p.choices,
     }));
   }
-
-  slides.push(mk('summary', { title: '오늘 배운 내용 정리', items: ['오늘 학습한 지문의 핵심 내용을 정리해봅시다.', '새로 배운 어휘와 표현을 복습합니다.', '문제 유형별 풀이 전략을 확인합시다.'] }));
-  slides.push(mk('micro-feedback', { title: '오늘 수업 되돌아보기', items: ['오늘 배운 내용 중 기억에 남는 것은?', '어려웠던 부분은 무엇인가요?', '이해도를 스스로 평가해보세요 (⭐~⭐⭐⭐⭐⭐)'] }));
 
   // 파싱된 지문이 없으면 에러
   if (parsedPassages.length === 0) {

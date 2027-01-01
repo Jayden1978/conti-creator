@@ -11,9 +11,16 @@ export async function POST(req: Request) {
     const target = await prisma.slide.findUnique({ where: { id: String(slideId ?? '') } });
     if (!target || target.type !== 'board-questions') return NextResponse.json({ error: 'Not found' }, { status: 404 });
 
+    // 다른 창에서 이미 채웠으면 다시 만들지 않는다
+    const answerOf = { projectId: target.projectId, order: target.order + 1, type: 'interactive-answer' };
+    if (JSON.parse(target.data).interactiveQuestions?.length) {
+      const pair = [target, await prisma.slide.findFirst({ where: answerOf })].filter((s) => s !== null);
+      return NextResponse.json({ slides: pair.map((s) => ({ ...s, data: JSON.parse(s.data) })) });
+    }
+
     const [board, answer] = await Promise.all([
       prisma.slide.findFirst({ where: { projectId: target.projectId, order: target.order - 1, type: 'board-passage' } }),
-      prisma.slide.findFirst({ where: { projectId: target.projectId, order: target.order + 1, type: 'interactive-answer' } }),
+      prisma.slide.findFirst({ where: answerOf }),
     ]);
     if (!board || !answer) return NextResponse.json({ error: '짝이 되는 지문이나 모범답안 장을 찾을 수 없습니다.' }, { status: 409 });
 

@@ -31,6 +31,8 @@ export interface SlideData {
     stem?: string;
     /** 지문 아래 각주 원문 (예: "*verbatim: 글자 그대로") */
     footnotes?: string[];
+    /** 원본에 빈칸 표시가 없어 AI가 자리를 찾아 넣음(inferred) / 찾지 못함(missing) */
+    blankNote?: 'inferred' | 'missing';
     /** 정규수업용 Step 2에서 해석시킬 부분 — 지문에 점선 밑줄 */
     dashedText?: string;
     /** 정규수업용 Step 2에서 의미를 추론시킬 문장 — 지문에 노란 밑줄 */

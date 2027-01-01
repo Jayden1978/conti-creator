@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import SlideRenderer, { COVER_W, COVER_H, SLIDE_W, SLIDE_H, PASSAGE_W, PASSAGE_H, NAESHIN_W, NAESHIN_H } from '@/components/SlideRenderer';
 import { BOARD_W, BOARD_H } from '@/components/BoardSlide';
 import SlideApproveToggle from './SlideApproveToggle';
@@ -55,6 +55,14 @@ export default function SlidesGrid({ slides: initialSlides, contiType, projectId
     setRegenerating(true);
     try { await fillQuestions(slides); } finally { setRegenerating(false); setProgress(''); }
   };
+
+  // 만드는 도중에 화면을 옮겼거나 일부가 실패했으면, 이 화면을 열 때 이어서 채운다
+  useEffect(() => {
+    if (!initialSlides.some(isEmptyBoard)) return;
+    const timer = setTimeout(handleFill, 0);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleRegenerate = async () => {
     if (!confirm('슬라이드를 다시 생성하시겠습니까? 현재 슬라이드는 삭제됩니다.')) return;
@@ -120,6 +128,11 @@ export default function SlidesGrid({ slides: initialSlides, contiType, projectId
                     <SlideRenderer slide={slide} contiType={contiType} />
                   </div>
                 </button>
+                {isEmptyBoard(slide) && (
+                  <div className="absolute inset-0 flex items-center justify-center pointer-events-none text-sm" style={{ color: '#FFC20E' }}>
+                    {regenerating ? '질문 만드는 중…' : '질문이 아직 없습니다'}
+                  </div>
+                )}
                 {/* 편집 버튼 (호버 시) */}
                 <button
                   onClick={() => setEditing(slide)}
@@ -140,6 +153,11 @@ export default function SlidesGrid({ slides: initialSlides, contiType, projectId
                   {!isFormSlide(slide) ? '✏️' : slide.data.lecture ? '✏️ 표지 내용' : '✏️ 문제 사진'}
                 </button>
               </div>
+              {(slide.type === 'board-passage' || slide.type === 'passage') && slide.data.passage?.blankNote && (
+                <p className="text-xs mt-1" style={{ color: '#FBBF24' }}>
+                  {slide.data.passage.blankNote === 'inferred' ? '⚠ 원본에 빈칸이 없어 AI가 넣음' : '⚠ 빈칸 표시가 없습니다'}
+                </p>
+              )}
             </div>
           );
         })}
